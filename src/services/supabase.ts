@@ -45,6 +45,16 @@ export function saveSupabaseConfig(config: SupabaseConfig): void {
     }
     cachedClient = null;
   }
+  // Push config to server so other devices get it automatically
+  try {
+    fetch('/api/config/supabase', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    }).catch(() => {});
+  } catch {
+    // ignore
+  }
 }
 
 export function isSupabaseConfigured(): boolean {
@@ -137,14 +147,15 @@ export function supabaseRowToRecord(row: any): AttendanceRecord {
 }
 
 export function sessionToSupabaseRow(session: SessionInfo) {
+  const nowIso = new Date().toISOString();
   return {
     id: session.id,
     name: session.name,
     date: session.date,
     participants: session.participants,
     description: session.description || '',
-    created_at: session.createdAt || new Date().toISOString(),
-    updated_at: session.createdAt || new Date().toISOString(),
+    created_at: session.createdAt || nowIso,
+    updated_at: session.updatedAt || session.createdAt || nowIso,
   };
 }
 
@@ -160,13 +171,15 @@ export function supabaseRowToSession(row: any): SessionInfo {
     }
   }
 
+  const nowIso = new Date().toISOString();
   return {
     id: row.id,
     name: row.name || '무제 수업/연수',
-    date: row.date || new Date().toISOString().split('T')[0],
+    date: row.date || nowIso.split('T')[0],
     participants,
     description: row.description || '',
-    createdAt: row.created_at || row.updated_at || row.createdAt || new Date().toISOString(),
+    createdAt: row.created_at || row.createdAt || nowIso,
+    updatedAt: row.updated_at || row.updatedAt || row.created_at || nowIso,
   };
 }
 

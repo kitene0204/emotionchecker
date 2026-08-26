@@ -36,8 +36,8 @@ const DEFAULT_SESSIONS = [
       '신예원',
       '권민재',
     ],
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
+    createdAt: '2020-01-01T00:00:00.000Z',
+    updatedAt: '2020-01-01T00:00:00.000Z',
   },
   {
     id: 'session-2026-02',
@@ -54,8 +54,8 @@ const DEFAULT_SESSIONS = [
       '서가을',
       '류재현',
     ],
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
+    createdAt: '2020-01-01T00:00:00.000Z',
+    updatedAt: '2020-01-01T00:00:00.000Z',
   },
 ];
 
@@ -314,8 +314,13 @@ app.get('/api/events', (req, res) => {
 
   sseClients.add(res);
 
-  // Send initial snapshot with latest server state
-  res.write(`data: ${JSON.stringify({ type: 'init', data: { sessions, records, activeSessionId } })}\n\n`);
+  // Send initial snapshot with latest server state and configs
+  res.write(
+    `data: ${JSON.stringify({
+      type: 'init',
+      data: { sessions, records, activeSessionId, supabaseConfig, sheetsConfig },
+    })}\n\n`
+  );
 
   req.on('close', () => {
     sseClients.delete(res);
@@ -489,6 +494,7 @@ app.post('/api/config/supabase', (req, res) => {
     lastSyncedAt: new Date().toISOString(),
   };
   saveStoreToDisk();
+  broadcastSSE('config_updated', { supabaseConfig });
   res.json({ success: true, supabaseConfig });
 });
 

@@ -4,7 +4,7 @@ export const DEFAULT_SESSIONS: SessionInfo[] = [
   {
     id: 'session-2026-01',
     name: '2026 에듀테크 & AI 교원 역량강화 직무연수',
-    date: new Date().toISOString().split('T')[0],
+    date: '2026-01-01',
     description: '디지털 전환 시대의 생성형 AI 및 협업 도구 실무 활용 워크숍',
     participants: [
       '김민서',
@@ -23,12 +23,13 @@ export const DEFAULT_SESSIONS: SessionInfo[] = [
       '신예원',
       '권민재',
     ],
-    createdAt: new Date().toISOString(),
+    createdAt: '2020-01-01T00:00:00.000Z',
+    updatedAt: '2020-01-01T00:00:00.000Z',
   },
   {
     id: 'session-2026-02',
     name: '창의적 문제해결과 디자인 씽킹 워크숍',
-    date: new Date().toISOString().split('T')[0],
+    date: '2026-01-01',
     description: '공감 기반 사용자 경험 개선 및 아이디어 발산 실습',
     participants: [
       '김민서',
@@ -40,7 +41,8 @@ export const DEFAULT_SESSIONS: SessionInfo[] = [
       '서가을',
       '류재현',
     ],
-    createdAt: new Date().toISOString(),
+    createdAt: '2020-01-01T00:00:00.000Z',
+    updatedAt: '2020-01-01T00:00:00.000Z',
   },
 ];
 

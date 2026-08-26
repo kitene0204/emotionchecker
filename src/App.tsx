@@ -201,8 +201,18 @@ export default function App() {
           setRecords(serverData.records);
         }
 
-        // Also fetch from Supabase if configured
-        if (supabaseConfig.url && supabaseConfig.anonKey) {
+        // Check if server has supabase credentials that this device was missing
+        let activeSupa = supabaseConfig;
+        if (serverData.supabaseConfig?.url && serverData.supabaseConfig?.anonKey) {
+          if (!supabaseConfig.url || !supabaseConfig.anonKey) {
+            activeSupa = serverData.supabaseConfig;
+            setSupabaseConfigState(serverData.supabaseConfig);
+            saveSupabaseConfig(serverData.supabaseConfig);
+          }
+        }
+
+        // Fetch from Supabase if configured
+        if (activeSupa.url && activeSupa.anonKey) {
           const remote = await fetchAllFromSupabase();
           if (!isMounted) return;
           if (remote.sessions && remote.sessions.length > 0) {
@@ -243,6 +253,11 @@ export default function App() {
               setActiveSessionIdState(payload.data.activeSessionId);
               localStorage.setItem('mind_attendance_active_session_v1', payload.data.activeSessionId);
             }
+          } else if (payload.type === 'config_updated' && payload.data?.supabaseConfig) {
+            if (payload.data.supabaseConfig.url && payload.data.supabaseConfig.anonKey) {
+              setSupabaseConfigState(payload.data.supabaseConfig);
+              saveSupabaseConfig(payload.data.supabaseConfig);
+            }
           } else if (payload.type === 'sync' && payload.data) {
             if (payload.data.records) {
               setRecords(payload.data.records);
@@ -256,6 +271,10 @@ export default function App() {
               setActiveSessionIdState(payload.data.activeSessionId);
               localStorage.setItem('mind_attendance_active_session_v1', payload.data.activeSessionId);
             }
+            if (payload.data.supabaseConfig?.url && payload.data.supabaseConfig?.anonKey) {
+              setSupabaseConfigState(payload.data.supabaseConfig);
+              saveSupabaseConfig(payload.data.supabaseConfig);
+            }
           } else if (payload.type === 'init' && payload.data) {
             if (payload.data.sessions && Array.isArray(payload.data.sessions) && payload.data.sessions.length > 0) {
               setSessions(payload.data.sessions);
@@ -267,6 +286,10 @@ export default function App() {
             }
             if (payload.data.activeSessionId) {
               setActiveSessionIdState(payload.data.activeSessionId);
+            }
+            if (payload.data.supabaseConfig?.url && payload.data.supabaseConfig?.anonKey) {
+              setSupabaseConfigState(payload.data.supabaseConfig);
+              saveSupabaseConfig(payload.data.supabaseConfig);
             }
           }
         } catch {
