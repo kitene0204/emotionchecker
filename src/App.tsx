@@ -7,6 +7,7 @@ import { ProjectorView } from './components/ProjectorView';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { SubmissionSuccessModal } from './components/SubmissionSuccessModal';
 import { RosterSettingsModal } from './components/RosterSettingsModal';
+import { ShareQrModal } from './components/ShareQrModal';
 import {
   AttendanceRecord,
   EmotionCategoryKey,
@@ -44,6 +45,7 @@ export default function App() {
 
   // Settings / Roster Modal State
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [isShareQrOpen, setIsShareQrOpen] = useState<boolean>(false);
 
   // Success Feedback Modal State
   const [successInfo, setSuccessInfo] = useState<{
@@ -166,6 +168,7 @@ export default function App() {
             sessions={sessions}
             onSelectSession={handleSelectSession}
             onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenShareQr={() => setIsShareQrOpen(true)}
           />
 
           {/* Body Content */}
@@ -212,6 +215,7 @@ export default function App() {
                       onStartPhase={(phase) => setCurrentPhase(phase)}
                       onOpenProjector={() => setCurrentView('projector')}
                       onOpenSettings={() => setIsSettingsOpen(true)}
+                      onOpenShareQr={() => setIsShareQrOpen(true)}
                     />
                   )}
 
@@ -257,6 +261,17 @@ export default function App() {
             onUpdateSheetsConfig={(updated) => {
               setSheetsConfig(updated);
               saveGoogleSheetsConfig(updated);
+            }}
+          />
+
+          {/* Share Link & QR Code Modal */}
+          <ShareQrModal
+            isOpen={isShareQrOpen}
+            onClose={() => setIsShareQrOpen(false)}
+            activeSession={activeSession}
+            onOpenProjector={() => {
+              setIsShareQrOpen(false);
+              setCurrentView('projector');
             }}
           />
 

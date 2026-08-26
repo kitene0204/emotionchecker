@@ -30,8 +30,12 @@ export const ProjectorView: React.FC<ProjectorViewProps> = ({
   const [activeTab, setActiveTab] = useState<'before' | 'after' | 'compare'>('before');
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // App URL for QR Code
-  const qrUrl = typeof window !== 'undefined' ? window.location.href.split('?')[0] : '';
+  // App URL for QR Code with session query param
+  const qrUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    const base = window.location.origin + window.location.pathname;
+    return `${base}?session=${encodeURIComponent(session.id)}`;
+  }, [session.id]);
 
   const sessionRecords = useMemo(() => {
     return records.filter((r) => r.sessionId === session.id);

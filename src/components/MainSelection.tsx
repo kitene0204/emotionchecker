@@ -15,6 +15,8 @@ import {
   Settings,
   ClipboardPaste,
   UserPlus,
+  QrCode,
+  Share2,
 } from 'lucide-react';
 import { AttendanceRecord, PhaseType, SessionInfo } from '../types';
 
@@ -28,6 +30,7 @@ interface MainSelectionProps {
   onStartPhase: (phase: PhaseType) => void;
   onOpenProjector: () => void;
   onOpenSettings?: () => void;
+  onOpenShareQr?: () => void;
 }
 
 export const MainSelection: React.FC<MainSelectionProps> = ({
@@ -40,6 +43,7 @@ export const MainSelection: React.FC<MainSelectionProps> = ({
   onStartPhase,
   onOpenProjector,
   onOpenSettings,
+  onOpenShareQr,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -130,17 +134,32 @@ export const MainSelection: React.FC<MainSelectionProps> = ({
               </h2>
             </div>
 
-            {onOpenSettings && (
-              <button
-                type="button"
-                id="main-open-settings-btn-1"
-                onClick={onOpenSettings}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl transition-all self-start sm:self-auto active:scale-95"
-              >
-                <Settings className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                <span>연수생 명단 붙여넣기·새 연수 개설</span>
-              </button>
-            )}
+            <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+              {onOpenShareQr && (
+                <button
+                  type="button"
+                  id="main-open-share-qr-btn-1"
+                  onClick={onOpenShareQr}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-3 py-1.5 rounded-xl transition-all active:scale-95 cursor-pointer shadow-2xs"
+                  title="연수생 접속용 QR코드 생성 및 링크 복사"
+                >
+                  <QrCode className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                  <span>접속 링크·QR코드 공유</span>
+                </button>
+              )}
+
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  id="main-open-settings-btn-1"
+                  onClick={onOpenSettings}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl transition-all active:scale-95 cursor-pointer shadow-2xs"
+                >
+                  <Settings className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>명단 붙여넣기·연수 설정</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="relative">

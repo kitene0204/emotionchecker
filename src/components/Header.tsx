@@ -1,5 +1,5 @@
 import React from 'react';
-import { HeartHandshake, Presentation, Settings, ShieldCheck, UserCheck } from 'lucide-react';
+import { HeartHandshake, Presentation, QrCode, Settings, ShieldCheck, UserCheck } from 'lucide-react';
 import { SessionInfo } from '../types';
 
 interface HeaderProps {
@@ -9,6 +9,7 @@ interface HeaderProps {
   sessions: SessionInfo[];
   onSelectSession: (sessionId: string) => void;
   onOpenSettings?: () => void;
+  onOpenShareQr?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -18,6 +19,7 @@ export const Header: React.FC<HeaderProps> = ({
   sessions,
   onSelectSession,
   onOpenSettings,
+  onOpenShareQr,
 }) => {
   return (
     <header className="bg-white/95 backdrop-blur-md border-b border-stone-200 sticky top-0 z-40">
@@ -115,12 +117,28 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             </button>
 
+            {/* QR & Share Link Button */}
+            {onOpenShareQr && (
+              <button
+                id="nav-share-qr-btn"
+                onClick={onOpenShareQr}
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all shrink-0 bg-teal-600 hover:bg-teal-700 text-white shadow-xs active:scale-95 cursor-pointer"
+                title="연수생/학생 접속 링크 복사 및 QR코드 생성"
+              >
+                <QrCode className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="whitespace-nowrap font-bold">
+                  <span className="hidden md:inline">접속 링크·QR</span>
+                  <span className="md:hidden">링크·QR</span>
+                </span>
+              </button>
+            )}
+
             {/* Roster & Session Settings Modal Button */}
             {onOpenSettings && (
               <button
                 id="nav-settings-btn"
                 onClick={onOpenSettings}
-                className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all shrink-0 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 active:scale-95"
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all shrink-0 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 active:scale-95 cursor-pointer"
                 title="연수생 명단 붙여넣기 및 연수 설정"
               >
                 <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-700 shrink-0" />
