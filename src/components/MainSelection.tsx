@@ -36,6 +36,8 @@ interface MainSelectionProps {
   syncStatus?: 'idle' | 'syncing' | 'completed' | 'error';
   syncMessage?: string;
   onTriggerSyncNow?: () => void;
+  isAdminUnlocked?: boolean;
+  onRequestUnlockAdmin?: (action?: () => void) => void;
 }
 
 export const MainSelection: React.FC<MainSelectionProps> = ({
@@ -53,10 +55,20 @@ export const MainSelection: React.FC<MainSelectionProps> = ({
   syncStatus = 'idle',
   syncMessage = '',
   onTriggerSyncNow,
+  isAdminUnlocked = false,
+  onRequestUnlockAdmin,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const isSyncing = syncStatus === 'syncing';
   const isCompleted = syncStatus === 'completed';
+
+  const handleSettingsClick = () => {
+    if (isAdminUnlocked) {
+      onOpenSettings?.();
+    } else {
+      onRequestUnlockAdmin?.(() => onOpenSettings?.());
+    }
+  };
 
   // Filter participants in active session
   const filteredParticipants = useMemo(() => {
@@ -163,11 +175,12 @@ export const MainSelection: React.FC<MainSelectionProps> = ({
                 <button
                   type="button"
                   id="main-open-settings-btn-1"
-                  onClick={onOpenSettings}
+                  onClick={handleSettingsClick}
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl transition-all active:scale-95 cursor-pointer shadow-2xs"
                 >
                   <Settings className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                   <span>명단 붙여넣기·연수 설정</span>
+                  {!isAdminUnlocked && <span className="text-[10px] text-stone-500">🔒</span>}
                 </button>
               )}
             </div>
@@ -245,12 +258,13 @@ export const MainSelection: React.FC<MainSelectionProps> = ({
                 <button
                   type="button"
                   id="main-open-settings-btn-2"
-                  onClick={onOpenSettings}
-                  className="inline-flex items-center gap-1 text-xs font-bold text-stone-700 hover:text-emerald-800 bg-stone-100 hover:bg-emerald-50 border border-stone-200 hover:border-emerald-200 px-2.5 py-2 rounded-xl transition-colors shrink-0 active:scale-95"
+                  onClick={handleSettingsClick}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-stone-700 hover:text-emerald-800 bg-stone-100 hover:bg-emerald-50 border border-stone-200 hover:border-emerald-200 px-2.5 py-2 rounded-xl transition-colors shrink-0 active:scale-95 cursor-pointer"
                   title="연수 주관자: 명단 일괄 붙여넣기 및 수정"
                 >
                   <ClipboardPaste className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   <span className="whitespace-nowrap">명단 붙여넣기</span>
+                  {!isAdminUnlocked && <span className="text-[10px] text-stone-500">🔒</span>}
                 </button>
               )}
 

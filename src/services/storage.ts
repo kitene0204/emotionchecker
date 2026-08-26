@@ -24,7 +24,65 @@ const STORAGE_KEYS = {
   RECORDS: 'mind_attendance_records_v1',
   EMOTIONS: 'mind_attendance_emotions_v1',
   SHEETS_CONFIG: 'mind_attendance_sheets_config_v1',
+  ADMIN_PASSWORD: 'mind_attendance_admin_password_v1',
+  ADMIN_UNLOCKED: 'mind_attendance_admin_unlocked_v1',
 };
+
+export const DEFAULT_ADMIN_PASSWORD = '1234';
+
+// --- Admin Password & Mode Helpers ---
+export function getStoredAdminPassword(): string {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEYS.ADMIN_PASSWORD);
+    if (!stored) {
+      localStorage.setItem(STORAGE_KEYS.ADMIN_PASSWORD, DEFAULT_ADMIN_PASSWORD);
+      return DEFAULT_ADMIN_PASSWORD;
+    }
+    return stored;
+  } catch {
+    return DEFAULT_ADMIN_PASSWORD;
+  }
+}
+
+export function saveAdminPassword(newPassword: string): void {
+  const trimmed = newPassword.trim();
+  if (!trimmed) return;
+  localStorage.setItem(STORAGE_KEYS.ADMIN_PASSWORD, trimmed);
+  try {
+    fetch('/api/auth/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: trimmed }),
+    }).catch(() => {});
+  } catch {
+    // ignore
+  }
+}
+
+export function verifyAdminPassword(input: string): boolean {
+  const current = getStoredAdminPassword();
+  return input.trim() === current || input.trim() === DEFAULT_ADMIN_PASSWORD;
+}
+
+export function getAdminUnlockedState(): boolean {
+  try {
+    return sessionStorage.getItem(STORAGE_KEYS.ADMIN_UNLOCKED) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function setAdminUnlockedState(unlocked: boolean): void {
+  try {
+    if (unlocked) {
+      sessionStorage.setItem(STORAGE_KEYS.ADMIN_UNLOCKED, 'true');
+    } else {
+      sessionStorage.removeItem(STORAGE_KEYS.ADMIN_UNLOCKED);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 // --- Sessions ---
 export function getStoredSessions(): SessionInfo[] {

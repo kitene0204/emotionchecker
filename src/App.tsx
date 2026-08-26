@@ -8,6 +8,7 @@ import { AdminDashboard } from './components/admin/AdminDashboard';
 import { SubmissionSuccessModal } from './components/SubmissionSuccessModal';
 import { RosterSettingsModal } from './components/RosterSettingsModal';
 import { ShareQrModal } from './components/ShareQrModal';
+import { AdminPasswordModal } from './components/AdminPasswordModal';
 import {
   AttendanceRecord,
   EmotionCategoryKey,
@@ -32,6 +33,8 @@ import {
   saveSupabaseConfig,
   setActiveSessionId,
   syncWithServer,
+  getAdminUnlockedState,
+  setAdminUnlockedState,
 } from './services/storage';
 import {
   fetchAllFromSupabase,
@@ -115,12 +118,43 @@ export default function App() {
     return '';
   });
 
+  // Admin Mode & Password Protection State
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState<boolean>(() => getAdminUnlockedState());
+  const [isAdminPasswordModalOpen, setIsAdminPasswordModalOpen] = useState<boolean>(false);
+  const [pendingAdminAction, setPendingAdminAction] = useState<(() => void) | null>(null);
+
+  const handleRequestUnlockAdmin = (action?: () => void) => {
+    if (isAdminUnlocked) {
+      action?.();
+      return;
+    }
+    setPendingAdminAction(() => (action ? action : null));
+    setIsAdminPasswordModalOpen(true);
+  };
+
+  const handleAdminUnlockedSuccess = () => {
+    setIsAdminUnlocked(true);
+    setAdminUnlockedState(true);
+    if (pendingAdminAction) {
+      pendingAdminAction();
+      setPendingAdminAction(null);
+    }
+  };
+
+  const handleToggleAdminLock = (unlocked: boolean) => {
+    setIsAdminUnlocked(unlocked);
+    setAdminUnlockedState(unlocked);
+    if (!unlocked && currentView === 'admin') {
+      setCurrentView('participant');
+    }
+  };
+
   // Settings / Roster Modal State
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'roster' | 'sessions' | 'supabase' | 'sheets'>('roster');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'roster' | 'sessions' | 'supabase' | 'sheets' | 'password'>('roster');
   const [isShareQrOpen, setIsShareQrOpen] = useState<boolean>(false);
 
-  const handleOpenSettings = (tab: 'roster' | 'sessions' | 'supabase' | 'sheets' = 'roster') => {
+  const handleOpenSettings = (tab: 'roster' | 'sessions' | 'supabase' | 'sheets' | 'password' = 'roster') => {
     setSettingsInitialTab(tab);
     setIsSettingsOpen(true);
   };
@@ -510,6 +544,9 @@ export default function App() {
             syncStatus={syncStatus}
             syncMessage={syncMessage}
             onTriggerSyncNow={handleTriggerSyncNow}
+            isAdminUnlocked={isAdminUnlocked}
+            onToggleAdminLock={handleToggleAdminLock}
+            onRequestUnlockAdmin={handleRequestUnlockAdmin}
           />
 
           {/* Body Content */}
@@ -564,6 +601,8 @@ export default function App() {
                       syncStatus={syncStatus}
                       syncMessage={syncMessage}
                       onTriggerSyncNow={handleTriggerSyncNow}
+                      isAdminUnlocked={isAdminUnlocked}
+                      onRequestUnlockAdmin={handleRequestUnlockAdmin}
                     />
                   )}
 
@@ -622,6 +661,19 @@ export default function App() {
             }}
             onTriggerSyncNow={handleTriggerSyncNow}
             initialTab={settingsInitialTab}
+            isAdminUnlocked={isAdminUnlocked}
+            onToggleAdminLock={handleToggleAdminLock}
+            onRequestUnlockAdmin={handleRequestUnlockAdmin}
+          />
+
+          {/* Admin Password Modal */}
+          <AdminPasswordModal
+            isOpen={isAdminPasswordModalOpen}
+            onClose={() => {
+              setIsAdminPasswordModalOpen(false);
+              setPendingAdminAction(null);
+            }}
+            onSuccess={handleAdminUnlockedSuccess}
           />
 
           {/* Share Link & QR Code Modal */}

@@ -22,12 +22,23 @@ import {
   ExternalLink,
   ShieldAlert,
   Zap,
+  Lock,
+  Unlock,
+  KeyRound,
+  ShieldCheck,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { GoogleSheetsConfig, SessionInfo, SupabaseConfig } from '../types';
 import {
   testSupabaseConnection,
   SUPABASE_SETUP_SQL,
 } from '../services/supabase';
+import {
+  getStoredAdminPassword,
+  saveAdminPassword,
+  verifyAdminPassword,
+} from '../services/storage';
 
 interface RosterSettingsModalProps {
   isOpen: boolean;
@@ -41,7 +52,10 @@ interface RosterSettingsModalProps {
   supabaseConfig: SupabaseConfig;
   onUpdateSupabaseConfig: (config: SupabaseConfig) => void;
   onTriggerSyncNow?: () => Promise<void>;
-  initialTab?: 'roster' | 'sessions' | 'supabase' | 'sheets';
+  initialTab?: 'roster' | 'sessions' | 'supabase' | 'sheets' | 'password';
+  isAdminUnlocked?: boolean;
+  onToggleAdminLock?: (unlocked: boolean) => void;
+  onRequestUnlockAdmin?: (action?: () => void) => void;
 }
 
 export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
@@ -57,8 +71,11 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
   onUpdateSupabaseConfig,
   onTriggerSyncNow,
   initialTab = 'roster',
+  isAdminUnlocked = false,
+  onToggleAdminLock,
+  onRequestUnlockAdmin,
 }) => {
-  const [activeTab, setActiveTab] = useState<'roster' | 'sessions' | 'supabase' | 'sheets'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'roster' | 'sessions' | 'supabase' | 'sheets' | 'password'>(initialTab);
 
   // Update activeTab when initialTab changes or modal opens
   useEffect(() => {
@@ -110,6 +127,14 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
   } | null>(null);
   const [isSqlCopied, setIsSqlCopied] = useState<boolean>(false);
   const [isSyncingNow, setIsSyncingNow] = useState<boolean>(false);
+
+  // Password Change Form State
+  const [currentPassInput, setCurrentPassInput] = useState<string>('');
+  const [newPassInput, setNewPassInput] = useState<string>('');
+  const [confirmPassInput, setConfirmPassInput] = useState<string>('');
+  const [showPassText, setShowPassText] = useState<boolean>(false);
+  const [passChangeError, setPassChangeError] = useState<string | null>(null);
+  const [passChangeSuccess, setPassChangeSuccess] = useState<string | null>(null);
 
   // Success Feedback toast
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
@@ -392,6 +417,41 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
     triggerToast('✅ Supabase 양방향 실시간 동기화가 완료되었습니다.');
   };
 
+  // Change Admin Password
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPassChangeError(null);
+    setPassChangeSuccess(null);
+
+    if (!currentPassInput.trim()) {
+      setPassChangeError('현재 비밀번호를 입력해주세요. (초기 기본값: 1234)');
+      return;
+    }
+    if (!newPassInput.trim()) {
+      setPassChangeError('새로 사용할 비밀번호를 입력해주세요.');
+      return;
+    }
+    if (newPassInput.trim() !== confirmPassInput.trim()) {
+      setPassChangeError('새 비밀번호와 비밀번호 확인이 일치하지 않습니다.');
+      return;
+    }
+
+    // Verify current
+    const isCurrentValid = verifyAdminPassword(currentPassInput.trim());
+    if (!isCurrentValid) {
+      setPassChangeError('현재 비밀번호가 일치하지 않습니다.');
+      return;
+    }
+
+    const nextPass = newPassInput.trim();
+    saveAdminPassword(nextPass);
+    setPassChangeSuccess('🎉 관리자 비밀번호가 성공적으로 변경되었습니다!');
+    setCurrentPassInput('');
+    setNewPassInput('');
+    setConfirmPassInput('');
+    triggerToast('🔑 관리자 비밀번호가 변경되었습니다.');
+  };
+
   return (
     <div
       id="roster-settings-modal-backdrop"
@@ -421,14 +481,41 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
               </div>
             </div>
 
-            <button
-              id="close-roster-settings-btn"
-              onClick={onClose}
-              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-stone-300 hover:text-white flex items-center justify-center transition-colors shrink-0"
-              title="닫기"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-2">
+              {isAdminUnlocked ? (
+                <button
+                  type="button"
+                  onClick={() => onToggleAdminLock?.(false)}
+                  className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/30 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  title="관리자 모드를 끄고 학생/참여자 보호 모드로 전환합니다"
+                >
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">관리자 모드 켜짐</span>
+                  <span className="text-[10px] bg-amber-500 text-stone-900 px-1 py-0.2 rounded font-extrabold">
+                    잠금
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onRequestUnlockAdmin?.()}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                  title="비밀번호를 입력하여 관리자 권한을 켭니다"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>관리자 모드 켜기</span>
+                </button>
+              )}
+
+              <button
+                id="close-roster-settings-btn"
+                onClick={onClose}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-stone-300 hover:text-white flex items-center justify-center transition-colors shrink-0"
+                title="닫기"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
           {/* Tab Navigation */}
@@ -484,8 +571,40 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>구글 시트 연동</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('password')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+                activeTab === 'password'
+                  ? 'bg-amber-500 text-white shadow-xs'
+                  : 'text-stone-300 hover:bg-white/10'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5 text-amber-300" />
+              <span>🔑 관리자 비밀번호 변경</span>
+            </button>
           </div>
         </div>
+
+        {/* Lock Alert Banner for security */}
+        {!isAdminUnlocked && (
+          <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-amber-900 shrink-0">
+            <div className="flex items-center gap-2">
+              <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>
+                <strong>관리자 모드가 잠겨 있습니다.</strong> 연수생 명단 및 Supabase/클라우드 설정 수정은 관리자만 가능합니다.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onRequestUnlockAdmin?.()}
+              className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] rounded-lg transition-colors shrink-0 cursor-pointer shadow-2xs"
+            >
+              관리자 모드 켜기
+            </button>
+          </div>
+        )}
 
         {/* Toast Alert Message */}
         {saveSuccessMessage && (
@@ -1157,6 +1276,105 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
                   <Save className="w-4 h-4" />
                   <span>구글 시트 연동 설정 저장</span>
                 </button>
+              </div>
+            </form>
+          )}
+
+          {/* TAB 5: 관리자 비밀번호 변경 */}
+          {activeTab === 'password' && (
+            <form onSubmit={handleChangePassword} className="space-y-4">
+              <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 sm:p-5 space-y-4">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="w-5 h-5 text-amber-600" />
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-stone-900">
+                      관리자(선생님) 비밀번호 변경
+                    </h3>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      학생 및 연수생들이 무단으로 명단이나 Supabase 설정을 변경하지 못하도록 보호합니다.
+                    </p>
+                  </div>
+                </div>
+
+                {passChangeSuccess && (
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{passChangeSuccess}</span>
+                  </div>
+                )}
+
+                {passChangeError && (
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{passChangeError}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-3.5 pt-1">
+                  {/* Current Password */}
+                  <div>
+                    <label className="text-xs font-bold text-stone-800 block mb-1">
+                      현재 비밀번호 (초기값: 1234)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassText ? 'text' : 'password'}
+                        required
+                        value={currentPassInput}
+                        onChange={(e) => setCurrentPassInput(e.target.value)}
+                        placeholder="현재 비밀번호 입력"
+                        className="w-full bg-white border border-stone-300 rounded-xl pl-3.5 pr-11 py-2.5 text-xs sm:text-sm font-medium text-stone-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassText(!showPassText)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 p-1"
+                      >
+                        {showPassText ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* New Password */}
+                  <div>
+                    <label className="text-xs font-bold text-stone-800 block mb-1">
+                      새 비밀번호
+                    </label>
+                    <input
+                      type={showPassText ? 'text' : 'password'}
+                      required
+                      value={newPassInput}
+                      onChange={(e) => setNewPassInput(e.target.value)}
+                      placeholder="새로 사용할 비밀번호 입력"
+                      className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-medium text-stone-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Confirm New Password */}
+                  <div>
+                    <label className="text-xs font-bold text-stone-800 block mb-1">
+                      새 비밀번호 확인
+                    </label>
+                    <input
+                      type={showPassText ? 'text' : 'password'}
+                      required
+                      value={confirmPassInput}
+                      onChange={(e) => setConfirmPassInput(e.target.value)}
+                      placeholder="새 비밀번호 재입력"
+                      className="w-full bg-white border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-medium text-stone-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>비밀번호 변경 저장</span>
+                  </button>
+                </div>
               </div>
             </form>
           )}

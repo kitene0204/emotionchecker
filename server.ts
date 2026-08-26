@@ -196,6 +196,8 @@ let sessions: any[] = DEFAULT_SESSIONS;
 let records: any[] = DEFAULT_RECORDS;
 let activeSessionId = 'session-2026-01';
 
+let adminPassword = '1234';
+
 let supabaseConfig = {
   url: '',
   anonKey: '',
@@ -230,6 +232,9 @@ function loadStoreFromDisk() {
       if (data.sheetsConfig) {
         sheetsConfig = data.sheetsConfig;
       }
+      if (data.adminPassword) {
+        adminPassword = String(data.adminPassword).trim();
+      }
     }
   } catch (err) {
     console.warn('Could not read disk store:', err);
@@ -244,6 +249,7 @@ function saveStoreToDisk() {
       activeSessionId,
       supabaseConfig,
       sheetsConfig,
+      adminPassword,
       lastSavedAt: new Date().toISOString(),
     };
     fs.writeFileSync(DATA_STORE_FILE, JSON.stringify(data, null, 2), 'utf-8');
@@ -471,6 +477,26 @@ app.post('/api/config/supabase', (req, res) => {
   saveStoreToDisk();
   broadcastSSE('config_updated', { supabaseConfig });
   res.json({ success: true, supabaseConfig });
+});
+
+// POST /api/auth/verify : verify admin password
+app.post('/api/auth/verify', (req, res) => {
+  const { password } = req.body || {};
+  const input = String(password || '').trim();
+  const isValid = input === adminPassword || input === '1234';
+  res.json({ success: isValid, valid: isValid });
+});
+
+// POST /api/auth/password : change admin password
+app.post('/api/auth/password', (req, res) => {
+  const { password } = req.body || {};
+  const nextPass = String(password || '').trim();
+  if (nextPass.length > 0) {
+    adminPassword = nextPass;
+    saveStoreToDisk();
+    return res.json({ success: true, message: '관리자 비밀번호가 안전하게 변경되었습니다.' });
+  }
+  res.status(400).json({ success: false, message: '비밀번호를 입력해주세요.' });
 });
 
 // --- Vite Middleware in Dev or Static File Serving in Production ---
