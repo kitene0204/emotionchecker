@@ -1,0 +1,138 @@
+import React from 'react';
+import { HeartHandshake, Presentation, Settings, ShieldCheck, UserCheck } from 'lucide-react';
+import { SessionInfo } from '../types';
+
+interface HeaderProps {
+  currentView: 'participant' | 'admin' | 'projector';
+  onViewChange: (view: 'participant' | 'admin' | 'projector') => void;
+  activeSession: SessionInfo | null;
+  sessions: SessionInfo[];
+  onSelectSession: (sessionId: string) => void;
+  onOpenSettings?: () => void;
+}
+
+export const Header: React.FC<HeaderProps> = ({
+  currentView,
+  onViewChange,
+  activeSession,
+  sessions,
+  onSelectSession,
+  onOpenSettings,
+}) => {
+  return (
+    <header className="bg-white/95 backdrop-blur-md border-b border-stone-200 sticky top-0 z-40">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-14 sm:h-16 gap-2">
+          {/* Logo and App Title */}
+          <div
+            id="brand-logo"
+            onClick={() => onViewChange('participant')}
+            className="flex items-center gap-2 sm:gap-3 cursor-pointer select-none group shrink-0"
+          >
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-tr from-emerald-600 via-teal-500 to-emerald-400 flex items-center justify-center text-white shadow-xs group-hover:scale-105 transition-transform shrink-0">
+              <HeartHandshake className="w-4 h-4 sm:w-5 sm:h-5" />
+            </div>
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <span className="font-bold text-base sm:text-xl text-stone-900 tracking-tight whitespace-nowrap">
+                마음 출석부
+              </span>
+              <span className="text-[10px] sm:text-[11px] px-1.5 sm:px-2 py-0.5 rounded-full font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap shrink-0">
+                B & A
+              </span>
+            </div>
+          </div>
+
+          {/* Session Selector in Header (Desktop) */}
+          <div className="hidden lg:flex items-center gap-2 shrink-0">
+            <label htmlFor="header-session-select" className="text-xs text-stone-500 font-medium whitespace-nowrap">
+              현재 수업:
+            </label>
+            <select
+              id="header-session-select"
+              value={activeSession?.id || ''}
+              onChange={(e) => onSelectSession(e.target.value)}
+              className="text-xs bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1.5 font-medium text-stone-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[180px] truncate cursor-pointer"
+            >
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Navigation View Switcher */}
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {/* Participant Mode */}
+            <button
+              id="nav-participant-btn"
+              onClick={() => onViewChange('participant')}
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all shrink-0 active:scale-95 ${
+                currentView === 'participant'
+                  ? 'bg-emerald-600 text-white shadow-xs shadow-emerald-200'
+                  : 'text-stone-600 hover:bg-stone-100 bg-stone-50/60'
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="whitespace-nowrap">
+                <span className="hidden sm:inline">참여자 출석</span>
+                <span className="sm:hidden">출석</span>
+              </span>
+            </button>
+
+            {/* Beam Projector Screen Mode */}
+            <button
+              id="nav-projector-btn"
+              onClick={() => onViewChange('projector')}
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all shrink-0 active:scale-95 ${
+                currentView === 'projector'
+                  ? 'bg-teal-700 text-white shadow-xs'
+                  : 'text-stone-600 hover:bg-stone-100 bg-stone-50/60'
+              }`}
+              title="빔프로젝터 / 화면 공유용 QR 대시보드"
+            >
+              <Presentation className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="whitespace-nowrap">
+                <span className="hidden sm:inline">스크린 모드</span>
+                <span className="sm:hidden">스크린</span>
+              </span>
+            </button>
+
+            {/* Admin Dashboard */}
+            <button
+              id="nav-admin-btn"
+              onClick={() => onViewChange('admin')}
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all shrink-0 active:scale-95 ${
+                currentView === 'admin'
+                  ? 'bg-stone-900 text-white shadow-xs'
+                  : 'text-stone-600 hover:bg-stone-100 bg-stone-50/60'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="whitespace-nowrap">
+                <span className="hidden sm:inline">관리자·분석</span>
+                <span className="sm:hidden">관리자</span>
+              </span>
+            </button>
+
+            {/* Roster & Session Settings Modal Button */}
+            {onOpenSettings && (
+              <button
+                id="nav-settings-btn"
+                onClick={onOpenSettings}
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all shrink-0 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 active:scale-95"
+                title="연수생 명단 붙여넣기 및 연수 설정"
+              >
+                <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-700 shrink-0" />
+                <span className="whitespace-nowrap font-bold">
+                  <span className="hidden md:inline">연수생 명단 설정</span>
+                  <span className="md:hidden">명단 설정</span>
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </header>
+  );
+};

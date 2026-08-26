@@ -1,0 +1,291 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { Header } from './components/Header';
+import { MainSelection } from './components/MainSelection';
+import { BeforeForm } from './components/BeforeForm';
+import { AfterForm } from './components/AfterForm';
+import { ProjectorView } from './components/ProjectorView';
+import { AdminDashboard } from './components/admin/AdminDashboard';
+import { SubmissionSuccessModal } from './components/SubmissionSuccessModal';
+import { RosterSettingsModal } from './components/RosterSettingsModal';
+import {
+  AttendanceRecord,
+  EmotionCategoryKey,
+  EmotionItem,
+  GoogleSheetsConfig,
+  PhaseType,
+  SessionInfo,
+} from './types';
+import {
+  addAttendanceRecord,
+  getActiveSessionId,
+  getGoogleSheetsConfig,
+  getStoredEmotions,
+  getStoredRecords,
+  getStoredSessions,
+  saveEmotions,
+  saveGoogleSheetsConfig,
+  saveRecords,
+  saveSessions,
+  setActiveSessionId,
+} from './services/storage';
+
+export default function App() {
+  // Application Data State
+  const [sessions, setSessions] = useState<SessionInfo[]>(() => getStoredSessions());
+  const [activeSessionId, setActiveSessionIdState] = useState<string>(() => getActiveSessionId());
+  const [records, setRecords] = useState<AttendanceRecord[]>(() => getStoredRecords());
+  const [emotions, setEmotions] = useState<EmotionItem[]>(() => getStoredEmotions());
+  const [sheetsConfig, setSheetsConfig] = useState<GoogleSheetsConfig>(() => getGoogleSheetsConfig());
+
+  // Navigation State
+  const [currentView, setCurrentView] = useState<'participant' | 'admin' | 'projector'>('participant');
+  const [currentPhase, setCurrentPhase] = useState<'main' | 'before' | 'after'>('main');
+  const [selectedParticipant, setSelectedParticipant] = useState<string>('');
+
+  // Settings / Roster Modal State
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+
+  // Success Feedback Modal State
+  const [successInfo, setSuccessInfo] = useState<{
+    record: AttendanceRecord;
+    beforeRecord?: AttendanceRecord | null;
+    sheetSynced: boolean;
+    sheetMessage?: string;
+  } | null>(null);
+
+  // Active Session Object
+  const activeSession = useMemo(() => {
+    const found = sessions.find((s) => s.id === activeSessionId);
+    return found || sessions[0] || null;
+  }, [sessions, activeSessionId]);
+
+  // Read URL params on mount for QR code deep-links
+  useEffect(() => {
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const sessionParam = urlParams.get('session');
+      const nameParam = urlParams.get('name');
+      const phaseParam = urlParams.get('phase');
+
+      if (sessionParam) {
+        const found = sessions.find((s) => s.id === sessionParam);
+        if (found) {
+          setActiveSessionIdState(found.id);
+          setActiveSessionId(found.id);
+        }
+      }
+
+      if (nameParam) {
+        setSelectedParticipant(decodeURIComponent(nameParam));
+      }
+
+      if (phaseParam === 'before' || phaseParam === 'after') {
+        setCurrentPhase(phaseParam);
+      }
+    } catch {
+      // ignore
+    }
+  }, [sessions]);
+
+  // Session selector handler
+  const handleSelectSession = (sessionId: string) => {
+    setActiveSessionIdState(sessionId);
+    setActiveSessionId(sessionId);
+    setSelectedParticipant('');
+    setCurrentPhase('main');
+  };
+
+  // Find user's existing records for active session
+  const userRecords = useMemo(() => {
+    if (!activeSession || !selectedParticipant) return { before: null, after: null };
+    const sessionRecords = records.filter(
+      (r) => r.sessionId === activeSession.id && r.participantName === selectedParticipant
+    );
+    return {
+      before: sessionRecords.find((r) => r.phase === 'before') || null,
+      after: sessionRecords.find((r) => r.phase === 'after') || null,
+    };
+  }, [activeSession, selectedParticipant, records]);
+
+  // Submit Handler for Before / After
+  const handleSubmitRecord = async (
+    phase: PhaseType,
+    data: {
+      categoryKey: EmotionCategoryKey;
+      categoryName: string;
+      emotionWord: string;
+      comment: string;
+    }
+  ) => {
+    if (!activeSession || !selectedParticipant) return;
+
+    const result = await addAttendanceRecord({
+      sessionId: activeSession.id,
+      sessionName: activeSession.name,
+      participantName: selectedParticipant,
+      phase,
+      categoryKey: data.categoryKey,
+      categoryName: data.categoryName,
+      emotionWord: data.emotionWord,
+      comment: data.comment,
+    });
+
+    // Refresh records in state
+    setRecords(getStoredRecords());
+
+    // Show Success Modal
+    setSuccessInfo({
+      record: result.record,
+      beforeRecord: userRecords.before,
+      sheetSynced: result.sheetSynced,
+      sheetMessage: result.sheetMessage,
+    });
+
+    setCurrentPhase('main');
+  };
+
+  return (
+    <div className="min-h-screen bg-stone-100 text-stone-900 flex flex-col font-sans selection:bg-emerald-200">
+      {/* Projector Fullscreen View */}
+      {currentView === 'projector' && activeSession ? (
+        <ProjectorView
+          session={activeSession}
+          records={records}
+          onClose={() => setCurrentView('participant')}
+        />
+      ) : (
+        <>
+          {/* Main Top Header */}
+          <Header
+            currentView={currentView}
+            onViewChange={(view) => {
+              setCurrentView(view);
+              if (view === 'participant') setCurrentPhase('main');
+            }}
+            activeSession={activeSession}
+            sessions={sessions}
+            onSelectSession={handleSelectSession}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+          />
+
+          {/* Body Content */}
+          <main className="flex-1">
+            {currentView === 'admin' ? (
+              activeSession && (
+                <AdminDashboard
+                  sessions={sessions}
+                  activeSession={activeSession}
+                  onSelectSession={handleSelectSession}
+                  onUpdateSessions={(updated) => {
+                    setSessions(updated);
+                    saveSessions(updated);
+                  }}
+                  records={records}
+                  onUpdateRecords={(updated) => {
+                    setRecords(updated);
+                    saveRecords(updated);
+                  }}
+                  emotions={emotions}
+                  onUpdateEmotions={(updated) => {
+                    setEmotions(updated);
+                    saveEmotions(updated);
+                  }}
+                  sheetsConfig={sheetsConfig}
+                  onUpdateSheetsConfig={(updated) => {
+                    setSheetsConfig(updated);
+                    saveGoogleSheetsConfig(updated);
+                  }}
+                />
+              )
+            ) : (
+              /* Participant View */
+              activeSession && (
+                <>
+                  {currentPhase === 'main' && (
+                    <MainSelection
+                      sessions={sessions}
+                      activeSession={activeSession}
+                      onSelectSession={handleSelectSession}
+                      selectedParticipant={selectedParticipant}
+                      onSelectParticipant={(name) => setSelectedParticipant(name)}
+                      records={records}
+                      onStartPhase={(phase) => setCurrentPhase(phase)}
+                      onOpenProjector={() => setCurrentView('projector')}
+                      onOpenSettings={() => setIsSettingsOpen(true)}
+                    />
+                  )}
+
+                  {currentPhase === 'before' && (
+                    <BeforeForm
+                      session={activeSession}
+                      participantName={selectedParticipant}
+                      existingRecord={userRecords.before}
+                      emotions={emotions}
+                      onBack={() => setCurrentPhase('main')}
+                      onSubmit={(data) => handleSubmitRecord('before', data)}
+                    />
+                  )}
+
+                  {currentPhase === 'after' && (
+                    <AfterForm
+                      session={activeSession}
+                      participantName={selectedParticipant}
+                      beforeRecord={userRecords.before}
+                      existingRecord={userRecords.after}
+                      emotions={emotions}
+                      onBack={() => setCurrentPhase('main')}
+                      onSubmit={(data) => handleSubmitRecord('after', data)}
+                    />
+                  )}
+                </>
+              )
+            )}
+          </main>
+
+          {/* Organizer Roster & Session Settings Modal */}
+          <RosterSettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            sessions={sessions}
+            activeSession={activeSession}
+            onSelectSession={handleSelectSession}
+            onUpdateSessions={(updated) => {
+              setSessions(updated);
+              saveSessions(updated);
+            }}
+            sheetsConfig={sheetsConfig}
+            onUpdateSheetsConfig={(updated) => {
+              setSheetsConfig(updated);
+              saveGoogleSheetsConfig(updated);
+            }}
+          />
+
+          {/* Submission Success Modal Feedback */}
+          {successInfo && (
+            <SubmissionSuccessModal
+              record={successInfo.record}
+              beforeRecord={successInfo.beforeRecord}
+              sheetSynced={successInfo.sheetSynced}
+              sheetMessage={successInfo.sheetMessage}
+              onGoHome={() => setSuccessInfo(null)}
+              onViewScreen={() => {
+                setSuccessInfo(null);
+                setCurrentView('projector');
+              }}
+            />
+          )}
+
+          {/* Global Footer */}
+          {currentView !== 'admin' && (
+            <footer className="py-6 text-center text-xs text-stone-500 border-t border-stone-200/80 bg-white/50">
+              <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
+                <span>마음 출석부 (Before & After) · 수업 전후 감정 변화 및 교육 효과 측정 플랫폼</span>
+                <span className="text-stone-400">구글 스프레드시트 (Google Apps Script) 연동 지원</span>
+              </div>
+            </footer>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
