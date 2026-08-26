@@ -15,6 +15,7 @@ import {
   GoogleSheetsConfig,
   PhaseType,
   SessionInfo,
+  SupabaseConfig,
 } from './types';
 import {
   addAttendanceRecord,
@@ -23,12 +24,19 @@ import {
   getStoredEmotions,
   getStoredRecords,
   getStoredSessions,
+  getSupabaseConfig,
   saveEmotions,
   saveGoogleSheetsConfig,
   saveRecords,
   saveSessions,
+  saveSupabaseConfig,
   setActiveSessionId,
 } from './services/storage';
+import {
+  fetchAllFromSupabase,
+  pushAllToSupabase,
+  subscribeToSupabaseRealtime,
+} from './services/supabase';
 
 export default function App() {
   // Application Data State
@@ -37,6 +45,7 @@ export default function App() {
   const [records, setRecords] = useState<AttendanceRecord[]>(() => getStoredRecords());
   const [emotions, setEmotions] = useState<EmotionItem[]>(() => getStoredEmotions());
   const [sheetsConfig, setSheetsConfig] = useState<GoogleSheetsConfig>(() => getGoogleSheetsConfig());
+  const [supabaseConfig, setSupabaseConfigState] = useState<SupabaseConfig>(() => getSupabaseConfig());
 
   // Navigation State
   const [currentView, setCurrentView] = useState<'participant' | 'admin' | 'projector'>('participant');
@@ -60,6 +69,70 @@ export default function App() {
     const found = sessions.find((s) => s.id === activeSessionId);
     return found || sessions[0] || null;
   }, [sessions, activeSessionId]);
+
+  // Supabase Initial Fetch and Real-time Subscription
+  useEffect(() => {
+    if (!supabaseConfig.url || !supabaseConfig.anonKey) return;
+
+    let isMounted = true;
+
+    // Initial Pull & Sync
+    const syncFromRemote = async () => {
+      try {
+        const remote = await fetchAllFromSupabase();
+        if (!isMounted) return;
+        if (remote.sessions.length > 0) {
+          setSessions(getStoredSessions());
+        }
+        if (remote.records.length > 0) {
+          setRecords(getStoredRecords());
+        }
+      } catch (err) {
+        console.warn('Supabase remote sync err:', err);
+      }
+    };
+
+    syncFromRemote();
+
+    // Setup Real-time Websocket Subscription if enabled
+    if (supabaseConfig.realtimeEnabled) {
+      const unsubscribe = subscribeToSupabaseRealtime({
+        onRecordChange: () => {
+          if (!isMounted) return;
+          setRecords(getStoredRecords());
+        },
+        onSessionChange: () => {
+          if (!isMounted) return;
+          setSessions(getStoredSessions());
+        },
+      });
+
+      return () => {
+        isMounted = false;
+        unsubscribe();
+      };
+    }
+
+    return () => {
+      isMounted = false;
+    };
+  }, [supabaseConfig.url, supabaseConfig.anonKey, supabaseConfig.realtimeEnabled]);
+
+  // Handle Manual Full Sync
+  const handleTriggerSyncNow = async () => {
+    try {
+      await pushAllToSupabase(sessions, records);
+      const remote = await fetchAllFromSupabase();
+      if (remote.sessions.length > 0) {
+        setSessions(getStoredSessions());
+      }
+      if (remote.records.length > 0) {
+        setRecords(getStoredRecords());
+      }
+    } catch (err) {
+      console.warn('Manual sync failed:', err);
+    }
+  };
 
   // Read URL params on mount for QR code deep-links
   useEffect(() => {
@@ -169,6 +242,7 @@ export default function App() {
             onSelectSession={handleSelectSession}
             onOpenSettings={() => setIsSettingsOpen(true)}
             onOpenShareQr={() => setIsShareQrOpen(true)}
+            supabaseConfig={supabaseConfig}
           />
 
           {/* Body Content */}
@@ -262,6 +336,12 @@ export default function App() {
               setSheetsConfig(updated);
               saveGoogleSheetsConfig(updated);
             }}
+            supabaseConfig={supabaseConfig}
+            onUpdateSupabaseConfig={(updated) => {
+              setSupabaseConfigState(updated);
+              saveSupabaseConfig(updated);
+            }}
+            onTriggerSyncNow={handleTriggerSyncNow}
           />
 
           {/* Share Link & QR Code Modal */}

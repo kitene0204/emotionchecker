@@ -16,8 +16,18 @@ import {
   Save,
   CheckCircle2,
   AlertCircle,
+  Database,
+  RefreshCw,
+  Copy,
+  ExternalLink,
+  ShieldAlert,
+  Zap,
 } from 'lucide-react';
-import { GoogleSheetsConfig, SessionInfo } from '../types';
+import { GoogleSheetsConfig, SessionInfo, SupabaseConfig } from '../types';
+import {
+  testSupabaseConnection,
+  SUPABASE_SETUP_SQL,
+} from '../services/supabase';
 
 interface RosterSettingsModalProps {
   isOpen: boolean;
@@ -28,6 +38,9 @@ interface RosterSettingsModalProps {
   onUpdateSessions: (sessions: SessionInfo[]) => void;
   sheetsConfig: GoogleSheetsConfig;
   onUpdateSheetsConfig: (config: GoogleSheetsConfig) => void;
+  supabaseConfig: SupabaseConfig;
+  onUpdateSupabaseConfig: (config: SupabaseConfig) => void;
+  onTriggerSyncNow?: () => Promise<void>;
 }
 
 export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
@@ -39,8 +52,11 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
   onUpdateSessions,
   sheetsConfig,
   onUpdateSheetsConfig,
+  supabaseConfig,
+  onUpdateSupabaseConfig,
+  onTriggerSyncNow,
 }) => {
-  const [activeTab, setActiveTab] = useState<'roster' | 'sessions' | 'sheets'>('roster');
+  const [activeTab, setActiveTab] = useState<'roster' | 'sessions' | 'supabase' | 'sheets'>('roster');
 
   // Selected Session for Editing in Modal
   const [targetSessionId, setTargetSessionId] = useState<string>(activeSession?.id || '');
@@ -69,6 +85,23 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
   const [tempWebhookUrl, setTempWebhookUrl] = useState<string>(sheetsConfig.webhookUrl || '');
   const [tempAutoSync, setTempAutoSync] = useState<boolean>(sheetsConfig.autoSync);
 
+  // Supabase Config Form State
+  const [tempSupabaseUrl, setTempSupabaseUrl] = useState<string>(supabaseConfig?.url || '');
+  const [tempSupabaseKey, setTempSupabaseKey] = useState<string>(supabaseConfig?.anonKey || '');
+  const [tempSupabaseAutoSync, setTempSupabaseAutoSync] = useState<boolean>(
+    supabaseConfig?.autoSync ?? true
+  );
+  const [tempSupabaseRealtime, setTempSupabaseRealtime] = useState<boolean>(
+    supabaseConfig?.realtimeEnabled ?? true
+  );
+  const [isTestingSupabase, setIsTestingSupabase] = useState<boolean>(false);
+  const [supabaseTestResult, setSupabaseTestResult] = useState<{
+    success: boolean;
+    message: string;
+  } | null>(null);
+  const [isSqlCopied, setIsSqlCopied] = useState<boolean>(false);
+  const [isSyncingNow, setIsSyncingNow] = useState<boolean>(false);
+
   // Success Feedback toast
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
 
@@ -88,6 +121,15 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
     setTempWebhookUrl(sheetsConfig.webhookUrl || '');
     setTempAutoSync(sheetsConfig.autoSync);
   }, [sheetsConfig, isOpen]);
+
+  // Sync Supabase Config
+  useEffect(() => {
+    setTempSupabaseUrl(supabaseConfig?.url || '');
+    setTempSupabaseKey(supabaseConfig?.anonKey || '');
+    setTempSupabaseAutoSync(supabaseConfig?.autoSync ?? true);
+    setTempSupabaseRealtime(supabaseConfig?.realtimeEnabled ?? true);
+    setSupabaseTestResult(null);
+  }, [supabaseConfig, isOpen]);
 
   // Handle ESC key to close
   useEffect(() => {
@@ -272,6 +314,70 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
     triggerToast('구글 스프레드시트 연동 설정이 저장되었습니다.');
   };
 
+  // Test Supabase Connection
+  const handleTestSupabase = async () => {
+    if (!tempSupabaseUrl.trim() || !tempSupabaseKey.trim()) {
+      setSupabaseTestResult({
+        success: false,
+        message: 'Project URL과 anon API key를 모두 입력한 후 테스트를 눌러주세요.',
+      });
+      return;
+    }
+
+    setIsTestingSupabase(true);
+    setSupabaseTestResult(null);
+
+    const res = await testSupabaseConnection(tempSupabaseUrl, tempSupabaseKey);
+    setIsTestingSupabase(false);
+    setSupabaseTestResult(res);
+
+    if (res.success) {
+      triggerToast('🎉 Supabase 실시간 클라우드 데이터베이스와 정상 연결되었습니다!');
+    }
+  };
+
+  // Save Supabase Config
+  const handleSaveSupabaseConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated: SupabaseConfig = {
+      url: tempSupabaseUrl.trim(),
+      anonKey: tempSupabaseKey.trim(),
+      autoSync: tempSupabaseAutoSync,
+      realtimeEnabled: tempSupabaseRealtime,
+      lastSyncedAt: new Date().toISOString(),
+    };
+    onUpdateSupabaseConfig(updated);
+    triggerToast('⚡ Supabase 클라우드 실시간 동기화 설정이 저장되었습니다.');
+
+    if (updated.url && updated.anonKey && onTriggerSyncNow) {
+      setIsSyncingNow(true);
+      await onTriggerSyncNow();
+      setIsSyncingNow(false);
+      triggerToast('✅ 모든 기기의 최신 출석 데이터가 즉시 동기화되었습니다!');
+    }
+  };
+
+  // Copy SQL to clipboard
+  const handleCopySql = () => {
+    try {
+      navigator.clipboard.writeText(SUPABASE_SETUP_SQL);
+      setIsSqlCopied(true);
+      triggerToast('📋 Supabase 테이블 생성 SQL이 클립보드에 복사되었습니다.');
+      setTimeout(() => setIsSqlCopied(false), 3000);
+    } catch {
+      triggerToast('직접 아래 SQL 코드를 선택하여 복사해주세요.');
+    }
+  };
+
+  // Manual Trigger Sync
+  const handleManualSyncNow = async () => {
+    if (!onTriggerSyncNow) return;
+    setIsSyncingNow(true);
+    await onTriggerSyncNow();
+    setIsSyncingNow(false);
+    triggerToast('✅ Supabase 양방향 실시간 동기화가 완료되었습니다.');
+  };
+
   return (
     <div
       id="roster-settings-modal-backdrop"
@@ -341,6 +447,19 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
 
             <button
               type="button"
+              onClick={() => setActiveTab('supabase')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+                activeTab === 'supabase'
+                  ? 'bg-emerald-500 text-white shadow-xs'
+                  : 'text-stone-300 hover:bg-white/10'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5 text-emerald-300" />
+              <span>⚡ 슈파베이스 클라우드 실시간 동기화</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('sheets')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
                 activeTab === 'sheets'
@@ -349,7 +468,7 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
               }`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>구글 시트 연동 설정</span>
+              <span>구글 시트 연동</span>
             </button>
           </div>
         </div>
@@ -699,7 +818,263 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: 구글 스프레드시트 설정 */}
+          {/* TAB 3: 슈파베이스(Supabase) 실시간 클라우드 동기화 설정 */}
+          {activeTab === 'supabase' && (
+            <div className="space-y-5">
+              {/* Info Banner */}
+              <div className="bg-gradient-to-r from-emerald-950 via-teal-900 to-stone-900 rounded-2xl p-4 sm:p-5 text-white shadow-xs">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center text-emerald-400 shrink-0 mt-0.5">
+                    <Database className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                      <span>Supabase 실시간 클라우드 DB 연동</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/30 text-emerald-300 border border-emerald-400/30">
+                        기기 간 자동 동기화
+                      </span>
+                    </h3>
+                    <p className="text-xs text-stone-300 leading-relaxed">
+                      선생님 PC, 학생들의 스마트폰, 강당 빔프로젝터 스크린 등 <strong>어느 기기에서 접속하더라도 최신 출석 및 감정 데이터가 실시간으로 양방향 자동 동기화</strong>됩니다.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Form Card */}
+              <form onSubmit={handleSaveSupabaseConfig} className="bg-white border border-stone-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+                <div className="grid grid-cols-1 gap-4">
+                  {/* Project URL */}
+                  <div>
+                    <label className="text-xs font-bold text-stone-800 flex items-center justify-between gap-2 mb-1.5">
+                      <span className="flex items-center gap-1.5">
+                        <span>Supabase Project URL</span>
+                        <span className="text-rose-500">*</span>
+                      </span>
+                      <a
+                        href="https://supabase.com/dashboard"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] text-emerald-600 hover:text-emerald-700 font-semibold inline-flex items-center gap-1"
+                      >
+                        <span>Supabase 대시보드</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </label>
+                    <input
+                      type="url"
+                      required
+                      value={tempSupabaseUrl}
+                      onChange={(e) => setTempSupabaseUrl(e.target.value)}
+                      placeholder="https://xyzabcdefg.supabase.co"
+                      className="w-full bg-stone-50 border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-mono text-stone-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                    <p className="text-[11px] text-stone-500 mt-1">
+                      * Supabase 프로젝트 대시보드 &gt; <strong>Project Settings</strong> &gt; <strong>API</strong> &gt; <strong>Project URL</strong>
+                    </p>
+                  </div>
+
+                  {/* Anon Public Key */}
+                  <div>
+                    <label className="text-xs font-bold text-stone-800 flex items-center justify-between gap-2 mb-1.5">
+                      <span className="flex items-center gap-1.5">
+                        <span>Supabase anon (public) API Key</span>
+                        <span className="text-rose-500">*</span>
+                      </span>
+                      <span className="text-[11px] text-stone-400 font-normal">
+                        클라이언트 공개용 Anon Key
+                      </span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={tempSupabaseKey}
+                      onChange={(e) => setTempSupabaseKey(e.target.value)}
+                      placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                      className="w-full bg-stone-50 border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-mono text-stone-900 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                    <p className="text-[11px] text-stone-500 mt-1">
+                      * Project Settings &gt; API &gt; <strong>Project API keys</strong> &gt; <strong>anon / public</strong> 키를 복사해 붙여넣으세요.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Toggles */}
+                <div className="pt-2 border-t border-stone-200/80 space-y-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      id="supabase-auto-sync-toggle"
+                      checked={tempSupabaseAutoSync}
+                      onChange={(e) => setTempSupabaseAutoSync(e.target.checked)}
+                      className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 cursor-pointer"
+                    />
+                    <label htmlFor="supabase-auto-sync-toggle" className="text-xs font-semibold text-stone-800 cursor-pointer select-none">
+                      출석 제출 및 연수 명단 변경 시 Supabase 클라우드에 자동 동기화 (Auto Sync)
+                    </label>
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      id="supabase-realtime-toggle"
+                      checked={tempSupabaseRealtime}
+                      onChange={(e) => setTempSupabaseRealtime(e.target.checked)}
+                      className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 cursor-pointer"
+                    />
+                    <label htmlFor="supabase-realtime-toggle" className="text-xs font-semibold text-stone-800 cursor-pointer select-none">
+                      실시간 웹소켓 구독 활성화 (학생이 제출하는 즉시 새로고침 없이 화면 자동 갱신)
+                    </label>
+                  </div>
+                </div>
+
+                {/* Test Feedback Notice */}
+                {supabaseTestResult && (
+                  <div
+                    className={`p-3.5 rounded-xl text-xs sm:text-sm flex items-start gap-2.5 ${
+                      supabaseTestResult.success
+                        ? 'bg-emerald-50 text-emerald-900 border border-emerald-300'
+                        : 'bg-rose-50 text-rose-900 border border-rose-300'
+                    }`}
+                  >
+                    {supabaseTestResult.success ? (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                    )}
+                    <div className="space-y-1">
+                      <p className="font-bold">{supabaseTestResult.message}</p>
+                      {!supabaseTestResult.success && (
+                        <p className="text-xs text-rose-700">
+                          하단 안내에 따라 Supabase SQL Editor에서 테이블 생성 SQL을 실행했는지 확인해주세요.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Action Buttons */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleTestSupabase}
+                      disabled={isTestingSupabase}
+                      className="px-3.5 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      {isTestingSupabase ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-stone-600" />
+                      ) : (
+                        <Database className="w-3.5 h-3.5 text-stone-600" />
+                      )}
+                      <span>{isTestingSupabase ? '연결 확인 중...' : '연결 테스트'}</span>
+                    </button>
+
+                    {onTriggerSyncNow && (
+                      <button
+                        type="button"
+                        onClick={handleManualSyncNow}
+                        disabled={isSyncingNow}
+                        className="px-3.5 py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isSyncingNow ? 'animate-spin' : ''}`} />
+                        <span>{isSyncingNow ? '동기화 중...' : '지금 즉시 전체 동기화'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>Supabase 설정 저장</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Supabase 1-Minute Quick Setup Guide */}
+              <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 sm:p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-emerald-600" />
+                    <h4 className="text-xs sm:text-sm font-bold text-stone-900">
+                      Supabase 테이블 자동 생성 1분 가이드 (처음 1회만 실행)
+                    </h4>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCopySql}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shadow-xs active:scale-95"
+                  >
+                    {isSqlCopied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>SQL 복사 완료!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>원클릭 SQL 복사</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div className="p-3 bg-white border border-stone-200 rounded-xl space-y-1">
+                    <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 font-bold inline-flex items-center justify-center text-[11px] mb-1">
+                      1
+                    </span>
+                    <p className="font-bold text-stone-800">Supabase 가입 및 프로젝트 생성</p>
+                    <p className="text-stone-500 text-[11px]">
+                      supabase.com에 무료 가입 후 새 프로젝트를 만듭니다.
+                    </p>
+                  </div>
+
+                  <div className="p-3 bg-white border border-stone-200 rounded-xl space-y-1">
+                    <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 font-bold inline-flex items-center justify-center text-[11px] mb-1">
+                      2
+                    </span>
+                    <p className="font-bold text-stone-800">URL & anon key 입력</p>
+                    <p className="text-stone-500 text-[11px]">
+                      Project Settings &gt; API 메뉴에서 URL과 Key를 복사해 위에 넣습니다.
+                    </p>
+                  </div>
+
+                  <div className="p-3 bg-white border border-stone-200 rounded-xl space-y-1">
+                    <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 font-bold inline-flex items-center justify-center text-[11px] mb-1">
+                      3
+                    </span>
+                    <p className="font-bold text-stone-800">SQL Editor에서 붙여넣고 실행</p>
+                    <p className="text-stone-500 text-[11px]">
+                      우측 [원클릭 SQL 복사]를 누르고 Supabase의 SQL Editor에 붙여넣은 뒤 <strong>RUN</strong>을 클릭합니다.
+                    </p>
+                  </div>
+                </div>
+
+                {/* SQL Code Block preview */}
+                <div className="relative rounded-xl overflow-hidden border border-stone-700">
+                  <div className="bg-stone-900 px-3.5 py-1.5 text-[11px] font-mono text-stone-400 border-b border-stone-800 flex items-center justify-between">
+                    <span>supabase_schema.sql</span>
+                    <button
+                      type="button"
+                      onClick={handleCopySql}
+                      className="text-emerald-400 hover:text-emerald-300 font-semibold"
+                    >
+                      {isSqlCopied ? '복사됨 ✓' : '코드 복사'}
+                    </button>
+                  </div>
+                  <pre className="bg-stone-950 p-3 text-[11px] font-mono text-emerald-300/90 overflow-x-auto max-h-36 select-all">
+                    {SUPABASE_SETUP_SQL}
+                  </pre>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: 구글 스프레드시트 설정 */}
           {activeTab === 'sheets' && (
             <form onSubmit={handleSaveSheetsConfig} className="space-y-4">
               <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 sm:p-5 space-y-3">

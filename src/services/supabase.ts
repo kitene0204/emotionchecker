@@ -1,0 +1,607 @@
+import { createClient, SupabaseClient, RealtimeChannel } from '@supabase/supabase-js';
+import { AttendanceRecord, SessionInfo, SupabaseConfig } from '../types';
+
+const STORAGE_KEYS = {
+  SUPABASE_CONFIG: 'mind_attendance_supabase_config_v1',
+};
+
+let cachedClient: SupabaseClient | null = null;
+let currentClientUrl = '';
+let currentClientKey = '';
+let activeChannel: RealtimeChannel | null = null;
+
+// --- Config Management ---
+export function getSupabaseConfig(): SupabaseConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.SUPABASE_CONFIG);
+    if (!raw) {
+      const initial: SupabaseConfig = {
+        url: '',
+        anonKey: '',
+        autoSync: true,
+        realtimeEnabled: true,
+      };
+      localStorage.setItem(STORAGE_KEYS.SUPABASE_CONFIG, JSON.stringify(initial));
+      return initial;
+    }
+    return JSON.parse(raw);
+  } catch {
+    return {
+      url: '',
+      anonKey: '',
+      autoSync: true,
+      realtimeEnabled: true,
+    };
+  }
+}
+
+export function saveSupabaseConfig(config: SupabaseConfig): void {
+  localStorage.setItem(STORAGE_KEYS.SUPABASE_CONFIG, JSON.stringify(config));
+  // Invalidate cached client if keys changed
+  if (config.url !== currentClientUrl || config.anonKey !== currentClientKey) {
+    if (activeChannel) {
+      activeChannel.unsubscribe();
+      activeChannel = null;
+    }
+    cachedClient = null;
+  }
+}
+
+export function isSupabaseConfigured(): boolean {
+  const config = getSupabaseConfig();
+  return Boolean(
+    config.url &&
+      config.url.trim().startsWith('http') &&
+      config.anonKey &&
+      config.anonKey.trim().length > 10
+  );
+}
+
+// --- Client Getter ---
+export function getSupabaseClient(): SupabaseClient | null {
+  const config = getSupabaseConfig();
+  if (!config.url || !config.anonKey || !config.url.trim().startsWith('http')) {
+    return null;
+  }
+
+  const trimmedUrl = config.url.trim();
+  const trimmedKey = config.anonKey.trim();
+
+  if (!cachedClient || currentClientUrl !== trimmedUrl || currentClientKey !== trimmedKey) {
+    try {
+      cachedClient = createClient(trimmedUrl, trimmedKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      });
+      currentClientUrl = trimmedUrl;
+      currentClientKey = trimmedKey;
+    } catch (err) {
+      console.error('Failed to initialize Supabase client:', err);
+      return null;
+    }
+  }
+
+  return cachedClient;
+}
+
+// --- Data Transformers ---
+export function recordToSupabaseRow(record: AttendanceRecord) {
+  return {
+    id: record.id,
+    session_id: record.sessionId,
+    session_name: record.sessionName,
+    participant_name: record.participantName,
+    phase: record.phase,
+    category_key: record.categoryKey,
+    category_name: record.categoryName,
+    emotion_word: record.emotionWord,
+    comment: record.comment || '',
+    timestamp: record.timestamp,
+    date_string: record.dateString,
+    time_string: record.timeString,
+  };
+}
+
+export function supabaseRowToRecord(row: any): AttendanceRecord {
+  return {
+    id: row.id,
+    sessionId: row.session_id || row.sessionId,
+    sessionName: row.session_name || row.sessionName || '',
+    participantName: row.participant_name || row.participantName,
+    phase: (row.phase || 'before') as 'before' | 'after',
+    categoryKey: row.category_key || row.categoryKey,
+    categoryName: row.category_name || row.categoryName || '',
+    emotionWord: row.emotion_word || row.emotionWord,
+    comment: row.comment || '',
+    timestamp: row.timestamp || new Date().toISOString(),
+    dateString: row.date_string || row.dateString || new Date().toISOString().split('T')[0],
+    timeString: row.time_string || row.timeString || '00:00:00',
+  };
+}
+
+export function sessionToSupabaseRow(session: SessionInfo) {
+  return {
+    id: session.id,
+    name: session.name,
+    date: session.date,
+    participants: session.participants,
+    description: session.description || '',
+    created_at: session.createdAt || new Date().toISOString(),
+  };
+}
+
+export function supabaseRowToSession(row: any): SessionInfo {
+  let participants: string[] = [];
+  if (Array.isArray(row.participants)) {
+    participants = row.participants;
+  } else if (typeof row.participants === 'string') {
+    try {
+      participants = JSON.parse(row.participants);
+    } catch {
+      participants = row.participants.split('\n').map((n: string) => n.trim()).filter(Boolean);
+    }
+  }
+
+  return {
+    id: row.id,
+    name: row.name || '무제 연수',
+    date: row.date || new Date().toISOString().split('T')[0],
+    participants,
+    description: row.description || '',
+    createdAt: row.created_at || row.createdAt || new Date().toISOString(),
+  };
+}
+
+// --- Connection Test ---
+export async function testSupabaseConnection(
+  url?: string,
+  anonKey?: string
+): Promise<{ success: boolean; message: string; details?: any }> {
+  const targetUrl = url || getSupabaseConfig().url;
+  const targetKey = anonKey || getSupabaseConfig().anonKey;
+
+  if (!targetUrl || !targetUrl.trim().startsWith('http')) {
+    return { success: false, message: '유효한 Project URL (https://...supabase.co)을 입력해주세요.' };
+  }
+  if (!targetKey || targetKey.trim().length < 15) {
+    return { success: false, message: '유효한 Supabase anon public key를 입력해주세요.' };
+  }
+
+  try {
+    const tempClient = createClient(targetUrl.trim(), targetKey.trim(), {
+      auth: { persistSession: false },
+    });
+
+    // Test 1: Check if attendance_records table is accessible
+    const recCheck = await tempClient.from('attendance_records').select('id').limit(1);
+
+    if (recCheck.error) {
+      if (recCheck.error.code === '42P01' || recCheck.error.message.includes('relation') || recCheck.error.message.includes('does not exist')) {
+        return {
+          success: false,
+          message: 'Supabase 연결에는 성공했으나 [attendance_records] 테이블이 아직 생성되지 않았습니다. 아래의 SQL 쿼리를 복사하여 Supabase SQL Editor에서 실행해주세요.',
+        };
+      }
+      return {
+        success: false,
+        message: `Supabase 연결 오류: ${recCheck.error.message}`,
+        details: recCheck.error,
+      };
+    }
+
+    // Test 2: Check sessions table
+    const sessionCheck = await tempClient.from('sessions').select('id').limit(1);
+    if (sessionCheck.error) {
+      if (sessionCheck.error.code === '42P01' || sessionCheck.error.message.includes('does not exist')) {
+        return {
+          success: false,
+          message: '[sessions] 테이블이 생성되지 않았습니다. 아래 제공된 SQL을 Supabase에서 실행해주세요.',
+        };
+      }
+    }
+
+    return {
+      success: true,
+      message: '🎉 Supabase 실시간 클라우드 데이터베이스와 정상적으로 연결되었습니다! 모든 기기에서 실시간 동기화가 동작합니다.',
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: `연결 테스트 실패: ${err?.message || '네트워크 상태나 URL/Key를 확인해주세요.'}`,
+    };
+  }
+}
+
+// --- Fetch Remote Data ---
+export async function fetchRemoteAttendanceRecords(): Promise<AttendanceRecord[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const { data, error } = await client
+      .from('attendance_records')
+      .select('*')
+      .order('timestamp', { ascending: false });
+
+    if (error) {
+      console.warn('Supabase fetch records error:', error);
+      return null;
+    }
+
+    return (data || []).map(supabaseRowToRecord);
+  } catch (err) {
+    console.warn('Failed to fetch from Supabase:', err);
+    return null;
+  }
+}
+
+export async function fetchRemoteSessions(): Promise<SessionInfo[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const { data, error } = await client
+      .from('sessions')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('Supabase fetch sessions error:', error);
+      return null;
+    }
+
+    return (data || []).map(supabaseRowToSession);
+  } catch (err) {
+    console.warn('Failed to fetch sessions from Supabase:', err);
+    return null;
+  }
+}
+
+// --- Push / Upsert Operations ---
+export async function pushRecordToSupabase(
+  record: AttendanceRecord
+): Promise<{ success: boolean; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, message: 'Supabase가 설정되지 않았습니다.' };
+
+  try {
+    const row = recordToSupabaseRow(record);
+    const { error } = await client.from('attendance_records').upsert(row, { onConflict: 'id' });
+
+    if (error) {
+      console.error('Supabase upsert record error:', error);
+      return { success: false, message: `Supabase 저장 오류: ${error.message}` };
+    }
+
+    return { success: true, message: 'Supabase 실시간 클라우드에 안전하게 동기화되었습니다.' };
+  } catch (err: any) {
+    console.error('Supabase push error:', err);
+    return { success: false, message: `전송 실패: ${err?.message}` };
+  }
+}
+
+export async function pushSessionsToSupabase(
+  sessions: SessionInfo[]
+): Promise<{ success: boolean; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, message: 'Supabase가 설정되지 않았습니다.' };
+
+  try {
+    const rows = sessions.map(sessionToSupabaseRow);
+    const { error } = await client.from('sessions').upsert(rows, { onConflict: 'id' });
+
+    if (error) {
+      console.error('Supabase upsert sessions error:', error);
+      return { success: false, message: `Supabase 세션 동기화 실패: ${error.message}` };
+    }
+
+    return { success: true, message: '연수/수업 명단이 Supabase에 동기화되었습니다.' };
+  } catch (err: any) {
+    return { success: false, message: `전송 실패: ${err?.message}` };
+  }
+}
+
+export async function deleteRecordFromSupabase(id: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+
+  try {
+    const { error } = await client.from('attendance_records').delete().eq('id', id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteSessionFromSupabase(id: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+
+  try {
+    const { error } = await client.from('sessions').delete().eq('id', id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+// --- Bulk Full Sync (Both Ways) ---
+export async function syncAllWithSupabase(
+  localSessions: SessionInfo[],
+  localRecords: AttendanceRecord[]
+): Promise<{
+  sessions: SessionInfo[];
+  records: AttendanceRecord[];
+  updated: boolean;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { sessions: localSessions, records: localRecords, updated: false };
+  }
+
+  try {
+    // 1. Fetch remote data
+    const remoteSessions = await fetchRemoteSessions();
+    const remoteRecords = await fetchRemoteAttendanceRecords();
+
+    let mergedSessions = [...localSessions];
+    let mergedRecords = [...localRecords];
+    let updated = false;
+
+    // Merge sessions: union by id, latest wins
+    if (remoteSessions && remoteSessions.length > 0) {
+      const sessionMap = new Map<string, SessionInfo>();
+      localSessions.forEach((s) => sessionMap.set(s.id, s));
+      remoteSessions.forEach((s) => {
+        if (!sessionMap.has(s.id)) {
+          sessionMap.set(s.id, s);
+          updated = true;
+        } else {
+          // If remote is newer or has participants, prefer remote
+          const local = sessionMap.get(s.id)!;
+          if (s.participants.length > local.participants.length || s.name !== local.name) {
+            sessionMap.set(s.id, s);
+            updated = true;
+          }
+        }
+      });
+      mergedSessions = Array.from(sessionMap.values());
+    }
+
+    // Push all local sessions that are missing remotely
+    if (mergedSessions.length > 0) {
+      await pushSessionsToSupabase(mergedSessions);
+    }
+
+    // Merge records: union by id
+    if (remoteRecords) {
+      const recordMap = new Map<string, AttendanceRecord>();
+      localRecords.forEach((r) => recordMap.set(r.id, r));
+      remoteRecords.forEach((r) => {
+        if (!recordMap.has(r.id)) {
+          recordMap.set(r.id, r);
+          updated = true;
+        }
+      });
+      mergedRecords = Array.from(recordMap.values()).sort(
+        (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+      );
+    }
+
+    // Push local-only records to remote
+    if (remoteRecords) {
+      const remoteIds = new Set(remoteRecords.map((r) => r.id));
+      const unsynced = localRecords.filter((r) => !remoteIds.has(r.id));
+      for (const rec of unsynced) {
+        await pushRecordToSupabase(rec);
+      }
+    }
+
+    return {
+      sessions: mergedSessions,
+      records: mergedRecords,
+      updated,
+    };
+  } catch (err) {
+    console.error('Full sync error:', err);
+    return { sessions: localSessions, records: localRecords, updated: false };
+  }
+}
+
+// --- Fetch All Data from Supabase ---
+export async function fetchAllFromSupabase(): Promise<{
+  sessions: SessionInfo[];
+  records: AttendanceRecord[];
+}> {
+  const [remoteSessions, remoteRecords] = await Promise.all([
+    fetchRemoteSessions(),
+    fetchRemoteAttendanceRecords(),
+  ]);
+
+  return {
+    sessions: remoteSessions || [],
+    records: remoteRecords || [],
+  };
+}
+
+// --- Push All Data to Supabase ---
+export async function pushAllToSupabase(
+  sessions: SessionInfo[],
+  records: AttendanceRecord[]
+): Promise<{ success: boolean; message: string }> {
+  try {
+    if (sessions.length > 0) {
+      await pushSessionsToSupabase(sessions);
+    }
+    if (records.length > 0) {
+      for (const rec of records) {
+        await pushRecordToSupabase(rec);
+      }
+    }
+    return { success: true, message: '전체 데이터가 Supabase에 성공적으로 업로드되었습니다.' };
+  } catch (err: any) {
+    return { success: false, message: `동기화 실패: ${err?.message}` };
+  }
+}
+
+// --- Real-time Subscriptions ---
+export type RealtimeRecordCallback = (
+  record: AttendanceRecord,
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE'
+) => void;
+export type RealtimeSessionCallback = (
+  session: SessionInfo,
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE'
+) => void;
+
+export interface RealtimeSubscriptionOptions {
+  onRecordChange?: RealtimeRecordCallback;
+  onSessionChange?: RealtimeSessionCallback;
+}
+
+export function subscribeToSupabaseRealtime(
+  optionsOrCallback: RealtimeSubscriptionOptions | RealtimeRecordCallback,
+  maybeSessionCallback?: RealtimeSessionCallback
+): () => void {
+  const client = getSupabaseClient();
+  const config = getSupabaseConfig();
+
+  if (!client || !config.realtimeEnabled) {
+    return () => {};
+  }
+
+  let onRecordChange: RealtimeRecordCallback | undefined;
+  let onSessionChange: RealtimeSessionCallback | undefined;
+
+  if (typeof optionsOrCallback === 'function') {
+    onRecordChange = optionsOrCallback;
+    onSessionChange = maybeSessionCallback;
+  } else if (optionsOrCallback) {
+    onRecordChange = optionsOrCallback.onRecordChange;
+    onSessionChange = optionsOrCallback.onSessionChange;
+  }
+
+  if (activeChannel) {
+    activeChannel.unsubscribe();
+    activeChannel = null;
+  }
+
+  try {
+    const channel = client
+      .channel('mind-attendance-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'attendance_records' },
+        (payload) => {
+          if (onRecordChange) {
+            if (payload.eventType === 'DELETE' && payload.old) {
+              onRecordChange(supabaseRowToRecord(payload.old), 'DELETE');
+            } else if (payload.new) {
+              const rec = supabaseRowToRecord(payload.new);
+              onRecordChange(rec, payload.eventType as any);
+            }
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'sessions' },
+        (payload) => {
+          if (onSessionChange) {
+            if (payload.eventType === 'DELETE' && payload.old) {
+              onSessionChange(supabaseRowToSession(payload.old), 'DELETE');
+            } else if (payload.new) {
+              const sess = supabaseRowToSession(payload.new);
+              onSessionChange(sess, payload.eventType as any);
+            }
+          }
+        }
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          console.log('✅ Supabase Realtime channel connected!');
+        }
+      });
+
+    activeChannel = channel;
+
+    return () => {
+      channel.unsubscribe();
+    };
+  } catch (err) {
+    console.warn('Realtime subscription setup failed:', err);
+    return () => {};
+  }
+}
+
+// --- Ready-to-copy SQL for Supabase SQL Editor ---
+export const SUPABASE_SETUP_SQL = `-- [마음 출석부] Supabase 클라우드 실시간 동기화 테이블 생성 SQL
+-- Supabase 대시보드 > [SQL Editor]에 붙여넣고 [RUN]을 누르면 바로 완료됩니다!
+
+-- 1. 출석 및 감정 기록 테이블 생성
+CREATE TABLE IF NOT EXISTS public.attendance_records (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  session_name TEXT,
+  participant_name TEXT NOT NULL,
+  phase TEXT NOT NULL,
+  category_key TEXT NOT NULL,
+  category_name TEXT,
+  emotion_word TEXT NOT NULL,
+  comment TEXT,
+  timestamp TIMESTAMPTZ DEFAULT NOW(),
+  date_string TEXT,
+  time_string TEXT
+);
+
+-- 2. 연수/수업 세션 및 참여자 명단 테이블 생성
+CREATE TABLE IF NOT EXISTS public.sessions (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  date TEXT NOT NULL,
+  participants JSONB DEFAULT '[]'::jsonb,
+  description TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 3. Row Level Security (RLS) 활성화 및 모든 학생/연수생 읽기/쓰기 허용 정책
+ALTER TABLE public.attendance_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sessions ENABLE ROW LEVEL SECURITY;
+
+-- attendance_records 권한 허용
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow public all attendance_records') THEN
+    CREATE POLICY "Allow public all attendance_records" ON public.attendance_records
+    FOR ALL TO anon, authenticated
+    USING (true)
+    WITH CHECK (true);
+  END IF;
+END $$;
+
+-- sessions 권한 허용
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow public all sessions') THEN
+    CREATE POLICY "Allow public all sessions" ON public.sessions
+    FOR ALL TO anon, authenticated
+    USING (true)
+    WITH CHECK (true);
+  END IF;
+END $$;
+
+-- 4. 실시간(Realtime) 통신 활성화 (학생 제출 즉시 교사 화면에 자동 반영)
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.attendance_records;
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.sessions;
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
+`;

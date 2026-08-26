@@ -8,6 +8,15 @@ import {
   MatchedComparison,
   SessionInfo,
 } from '../types';
+import {
+  getSupabaseConfig,
+  saveSupabaseConfig,
+  isSupabaseConfigured,
+  pushRecordToSupabase,
+  pushSessionsToSupabase,
+} from './supabase';
+
+export { getSupabaseConfig, saveSupabaseConfig, isSupabaseConfigured };
 
 const STORAGE_KEYS = {
   SESSIONS: 'mind_attendance_sessions_v1',
@@ -34,6 +43,11 @@ export function getStoredSessions(): SessionInfo[] {
 
 export function saveSessions(sessions: SessionInfo[]): void {
   localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
+  if (isSupabaseConfigured()) {
+    pushSessionsToSupabase(sessions).catch((e) =>
+      console.warn('Supabase sessions sync notice:', e)
+    );
+  }
 }
 
 export function getActiveSessionId(): string {
@@ -185,6 +199,14 @@ export async function addAttendanceRecord(
   }
 
   saveRecords(updatedList);
+
+  // Sync to Supabase if configured
+  const supabaseConfig = getSupabaseConfig();
+  if (supabaseConfig.url && supabaseConfig.anonKey && supabaseConfig.autoSync) {
+    pushRecordToSupabase(fullRecord).catch((e) =>
+      console.warn('Supabase record sync notice:', e)
+    );
+  }
 
   // Sync to Google Sheets if configured
   const config = getGoogleSheetsConfig();

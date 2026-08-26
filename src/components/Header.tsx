@@ -1,6 +1,6 @@
 import React from 'react';
-import { HeartHandshake, Presentation, QrCode, Settings, ShieldCheck, UserCheck } from 'lucide-react';
-import { SessionInfo } from '../types';
+import { HeartHandshake, Presentation, QrCode, Settings, ShieldCheck, UserCheck, Zap } from 'lucide-react';
+import { SessionInfo, SupabaseConfig } from '../types';
 
 interface HeaderProps {
   currentView: 'participant' | 'admin' | 'projector';
@@ -10,6 +10,7 @@ interface HeaderProps {
   onSelectSession: (sessionId: string) => void;
   onOpenSettings?: () => void;
   onOpenShareQr?: () => void;
+  supabaseConfig?: SupabaseConfig;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -20,7 +21,9 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectSession,
   onOpenSettings,
   onOpenShareQr,
+  supabaseConfig,
 }) => {
+  const isSupabaseActive = Boolean(supabaseConfig?.url && supabaseConfig?.anonKey);
   return (
     <header className="bg-white/95 backdrop-blur-md border-b border-stone-200 sticky top-0 z-40">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
@@ -46,6 +49,18 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Session Selector in Header (Desktop) */}
           <div className="hidden lg:flex items-center gap-2 shrink-0">
+            {isSupabaseActive && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-emerald-100 transition-colors cursor-pointer"
+                title="Supabase 실시간 클라우드 연동 활성화됨 (클릭 시 설정)"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <Zap className="w-3 h-3 text-emerald-600" />
+                <span>실시간 연동중</span>
+              </button>
+            )}
             <label htmlFor="header-session-select" className="text-xs text-stone-500 font-medium whitespace-nowrap">
               현재 수업:
             </label>

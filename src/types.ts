@@ -59,3 +59,11 @@ export interface GoogleSheetsConfig {
   autoSync: boolean;
   lastSyncedAt?: string;
 }
+
+export interface SupabaseConfig {
+  url: string;
+  anonKey: string;
+  autoSync: boolean;
+  realtimeEnabled: boolean;
+  lastSyncedAt?: string;
+}
