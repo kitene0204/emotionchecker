@@ -203,9 +203,11 @@ export async function addAttendanceRecord(
   // Sync to Supabase if configured
   const supabaseConfig = getSupabaseConfig();
   if (supabaseConfig.url && supabaseConfig.anonKey && supabaseConfig.autoSync) {
-    pushRecordToSupabase(fullRecord).catch((e) =>
-      console.warn('Supabase record sync notice:', e)
-    );
+    try {
+      await pushRecordToSupabase(fullRecord);
+    } catch (e) {
+      console.warn('Supabase record sync notice:', e);
+    }
   }
 
   // Sync to Google Sheets if configured

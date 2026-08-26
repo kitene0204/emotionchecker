@@ -91,33 +91,48 @@ export function recordToSupabaseRow(record: AttendanceRecord) {
   return {
     id: record.id,
     session_id: record.sessionId,
-    session_name: record.sessionName,
+    session_name: record.sessionName || '',
     participant_name: record.participantName,
     phase: record.phase,
-    category_key: record.categoryKey,
-    category_name: record.categoryName,
-    emotion_word: record.emotionWord,
+    category_key: record.categoryKey || '',
+    category_name: record.categoryName || '',
+    emotion_word: record.emotionWord || '',
     comment: record.comment || '',
-    timestamp: record.timestamp,
-    date_string: record.dateString,
-    time_string: record.timeString,
+    timestamp: record.timestamp || new Date().toISOString(),
+    date_string: record.dateString || new Date().toISOString().split('T')[0],
+    time_string: record.timeString || new Date().toTimeString().split(' ')[0],
+    // Legacy / Alternative schema compatibility
+    emotion_name: record.emotionWord || '',
+    category: record.categoryKey || '',
+    note: record.comment || '',
   };
 }
 
 export function supabaseRowToRecord(row: any): AttendanceRecord {
+  const emotionWord = row.emotion_word || row.emotion_name || row.emotion_id || row.emotionWord || '';
+  const categoryKey = (row.category_key || row.category || row.categoryKey || 'green') as any;
+  const categoryName = row.category_name || row.categoryName || '';
+  const comment = row.comment || row.note || '';
+
   return {
     id: row.id,
-    sessionId: row.session_id || row.sessionId,
+    sessionId: row.session_id || row.sessionId || 'session-2026-01',
     sessionName: row.session_name || row.sessionName || '',
-    participantName: row.participant_name || row.participantName,
+    participantName: row.participant_name || row.participantName || '익명',
     phase: (row.phase || 'before') as 'before' | 'after',
-    categoryKey: row.category_key || row.categoryKey,
-    categoryName: row.category_name || row.categoryName || '',
-    emotionWord: row.emotion_word || row.emotionWord,
-    comment: row.comment || '',
+    categoryKey,
+    categoryName,
+    emotionWord,
+    comment,
     timestamp: row.timestamp || new Date().toISOString(),
-    dateString: row.date_string || row.dateString || new Date().toISOString().split('T')[0],
-    timeString: row.time_string || row.timeString || '00:00:00',
+    dateString:
+      row.date_string ||
+      row.dateString ||
+      (row.timestamp ? new Date(row.timestamp).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]),
+    timeString:
+      row.time_string ||
+      row.timeString ||
+      (row.timestamp ? new Date(row.timestamp).toTimeString().split(' ')[0] : '00:00:00'),
   };
 }
 
@@ -129,6 +144,7 @@ export function sessionToSupabaseRow(session: SessionInfo) {
     participants: session.participants,
     description: session.description || '',
     created_at: session.createdAt || new Date().toISOString(),
+    updated_at: session.createdAt || new Date().toISOString(),
   };
 }
 
@@ -146,11 +162,11 @@ export function supabaseRowToSession(row: any): SessionInfo {
 
   return {
     id: row.id,
-    name: row.name || '무제 연수',
+    name: row.name || '무제 수업/연수',
     date: row.date || new Date().toISOString().split('T')[0],
     participants,
     description: row.description || '',
-    createdAt: row.created_at || row.createdAt || new Date().toISOString(),
+    createdAt: row.created_at || row.updated_at || row.createdAt || new Date().toISOString(),
   };
 }
 
@@ -271,8 +287,39 @@ export async function pushRecordToSupabase(
     const { error } = await client.from('attendance_records').upsert(row, { onConflict: 'id' });
 
     if (error) {
-      console.error('Supabase upsert record error:', error);
-      return { success: false, message: `Supabase 저장 오류: ${error.message}` };
+      console.warn('Supabase upsert record warning, attempting adaptive fallback:', error.message);
+      // Fallback 1: minimal row without optional columns
+      const fallbackRow: any = {
+        id: record.id,
+        session_id: record.sessionId,
+        participant_name: record.participantName,
+        phase: record.phase,
+        category_key: record.categoryKey || 'green',
+        emotion_word: record.emotionWord,
+        comment: record.comment || '',
+        timestamp: record.timestamp,
+      };
+      const retry1 = await client.from('attendance_records').upsert(fallbackRow, { onConflict: 'id' });
+      if (!retry1.error) {
+        return { success: true, message: 'Supabase 실시간 클라우드에 안전하게 동기화되었습니다.' };
+      }
+
+      // Fallback 2: legacy schema columns
+      const legacyRow: any = {
+        id: record.id,
+        session_id: record.sessionId,
+        participant_name: record.participantName,
+        phase: record.phase,
+        emotion_name: record.emotionWord,
+        category: record.categoryKey || 'green',
+        note: record.comment || '',
+        timestamp: record.timestamp,
+      };
+      const retry2 = await client.from('attendance_records').upsert(legacyRow, { onConflict: 'id' });
+      if (retry2.error) {
+        console.error('Supabase fallback upsert error:', retry2.error);
+        return { success: false, message: `Supabase 저장 오류: ${retry2.error.message}` };
+      }
     }
 
     return { success: true, message: 'Supabase 실시간 클라우드에 안전하게 동기화되었습니다.' };
@@ -293,8 +340,18 @@ export async function pushSessionsToSupabase(
     const { error } = await client.from('sessions').upsert(rows, { onConflict: 'id' });
 
     if (error) {
-      console.error('Supabase upsert sessions error:', error);
-      return { success: false, message: `Supabase 세션 동기화 실패: ${error.message}` };
+      console.warn('Initial session upsert warning, attempting adaptive fallback:', error.message);
+      const fallbackRows = sessions.map((s) => ({
+        id: s.id,
+        name: s.name,
+        date: s.date,
+        participants: s.participants,
+      }));
+      const retry = await client.from('sessions').upsert(fallbackRows, { onConflict: 'id' });
+      if (retry.error) {
+        console.error('Supabase upsert sessions error:', retry.error);
+        return { success: false, message: `Supabase 세션 동기화 실패: ${retry.error.message}` };
+      }
     }
 
     return { success: true, message: '연수/수업 명단이 Supabase에 동기화되었습니다.' };
@@ -606,26 +663,41 @@ export function subscribeToSupabaseRealtime(
 }
 
 // --- Ready-to-copy SQL for Supabase SQL Editor ---
-export const SUPABASE_SETUP_SQL = `-- [마음 출석부] Supabase 클라우드 실시간 동기화 테이블 생성 SQL
--- Supabase 대시보드 > [SQL Editor]에 붙여넣고 [RUN]을 누르면 바로 완료됩니다!
+export const SUPABASE_SETUP_SQL = `-- ============================================================
+-- [마음 출석부] Supabase 클라우드 실시간 동기화 (기존 테이블 자동 수정 포함)
+-- Supabase 대시보드 > [SQL Editor]에 붙여넣고 [RUN]을 클릭해주세요!
+-- ============================================================
 
--- 1. 출석 및 감정 기록 테이블 생성
+-- 1. 출석 및 감정 기록 테이블 생성 및 컬럼 보정
 CREATE TABLE IF NOT EXISTS public.attendance_records (
   id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,
   session_name TEXT,
   participant_name TEXT NOT NULL,
   phase TEXT NOT NULL,
-  category_key TEXT NOT NULL,
+  category_key TEXT,
   category_name TEXT,
-  emotion_word TEXT NOT NULL,
+  emotion_word TEXT,
   comment TEXT,
   timestamp TIMESTAMPTZ DEFAULT NOW(),
   date_string TEXT,
   time_string TEXT
 );
 
--- 2. 연수/수업 세션 및 참여자 명단 테이블 생성
+-- 기존에 생성된 테이블이 있더라도 모든 필수 컬럼 자동 추가
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS session_name TEXT;
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS category_key TEXT;
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS category_name TEXT;
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS emotion_word TEXT;
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS comment TEXT;
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS date_string TEXT;
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS time_string TEXT;
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS emotion_name TEXT;
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS emotion_id TEXT;
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS category TEXT;
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS note TEXT;
+
+-- 2. 연수/수업 세션 및 참여자 명단 테이블 생성 및 컬럼 보정
 CREATE TABLE IF NOT EXISTS public.sessions (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -635,31 +707,29 @@ CREATE TABLE IF NOT EXISTS public.sessions (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- 3. Row Level Security (RLS) 활성화 및 모든 학생/연수생 읽기/쓰기 허용 정책
+ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS name TEXT;
+ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS date TEXT;
+ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS participants JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+
+-- 3. Row Level Security (RLS) 활성화 및 모든 사용자 읽기/쓰기 허용 정책
 ALTER TABLE public.attendance_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.sessions ENABLE ROW LEVEL SECURITY;
 
--- attendance_records 권한 허용
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow public all attendance_records') THEN
-    CREATE POLICY "Allow public all attendance_records" ON public.attendance_records
-    FOR ALL TO anon, authenticated
-    USING (true)
-    WITH CHECK (true);
-  END IF;
-END $$;
+DROP POLICY IF EXISTS "Allow public all attendance_records" ON public.attendance_records;
+DROP POLICY IF EXISTS "Allow anon all operations on attendance_records" ON public.attendance_records;
+CREATE POLICY "Allow public all attendance_records" ON public.attendance_records
+  FOR ALL TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
 
--- sessions 권한 허용
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow public all sessions') THEN
-    CREATE POLICY "Allow public all sessions" ON public.sessions
-    FOR ALL TO anon, authenticated
-    USING (true)
-    WITH CHECK (true);
-  END IF;
-END $$;
+DROP POLICY IF EXISTS "Allow public all sessions" ON public.sessions;
+DROP POLICY IF EXISTS "Allow anon all operations on sessions" ON public.sessions;
+CREATE POLICY "Allow public all sessions" ON public.sessions
+  FOR ALL TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
 
 -- 4. 실시간(Realtime) 통신 활성화 (학생 제출 즉시 교사 화면에 자동 반영)
 DO $$

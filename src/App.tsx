@@ -39,18 +39,80 @@ import {
 } from './services/supabase';
 
 export default function App() {
+  // Synchronous URL Parameter Extraction for Instant Deep-link & Mobile Connection
+  const initialUrlParams = useMemo(() => {
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      return {
+        session: urlParams.get('session') || hashParams.get('session') || '',
+        name: urlParams.get('name') || hashParams.get('name') || '',
+        phase: urlParams.get('phase') || hashParams.get('phase') || '',
+        supaUrl:
+          urlParams.get('supa_url') ||
+          urlParams.get('supabase_url') ||
+          hashParams.get('supa_url') ||
+          hashParams.get('supabase_url') ||
+          '',
+        supaKey:
+          urlParams.get('supa_key') ||
+          urlParams.get('supabase_key') ||
+          hashParams.get('supa_key') ||
+          hashParams.get('supabase_key') ||
+          '',
+      };
+    } catch {
+      return { session: '', name: '', phase: '', supaUrl: '', supaKey: '' };
+    }
+  }, []);
+
+  // Supabase Config Initializer (prioritizes URL params on first scan/open)
+  const [supabaseConfig, setSupabaseConfigState] = useState<SupabaseConfig>(() => {
+    try {
+      const { supaUrl, supaKey } = initialUrlParams;
+      if (supaUrl && supaKey) {
+        const decodedUrl = decodeURIComponent(supaUrl).trim();
+        const decodedKey = decodeURIComponent(supaKey).trim();
+        if (decodedUrl.startsWith('http') && decodedKey.length > 10) {
+          const updated: SupabaseConfig = {
+            url: decodedUrl,
+            anonKey: decodedKey,
+            autoSync: true,
+            realtimeEnabled: true,
+            lastSyncedAt: new Date().toISOString(),
+          };
+          saveSupabaseConfig(updated);
+          return updated;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return getSupabaseConfig();
+  });
+
   // Application Data State
   const [sessions, setSessions] = useState<SessionInfo[]>(() => getStoredSessions());
-  const [activeSessionId, setActiveSessionIdState] = useState<string>(() => getActiveSessionId());
+  const [activeSessionId, setActiveSessionIdState] = useState<string>(() => {
+    if (initialUrlParams.session) return initialUrlParams.session;
+    return getActiveSessionId();
+  });
   const [records, setRecords] = useState<AttendanceRecord[]>(() => getStoredRecords());
   const [emotions, setEmotions] = useState<EmotionItem[]>(() => getStoredEmotions());
   const [sheetsConfig, setSheetsConfig] = useState<GoogleSheetsConfig>(() => getGoogleSheetsConfig());
-  const [supabaseConfig, setSupabaseConfigState] = useState<SupabaseConfig>(() => getSupabaseConfig());
 
   // Navigation State
   const [currentView, setCurrentView] = useState<'participant' | 'admin' | 'projector'>('participant');
-  const [currentPhase, setCurrentPhase] = useState<'main' | 'before' | 'after'>('main');
-  const [selectedParticipant, setSelectedParticipant] = useState<string>('');
+  const [currentPhase, setCurrentPhase] = useState<'main' | 'before' | 'after'>(() => {
+    if (initialUrlParams.phase === 'before' || initialUrlParams.phase === 'after') {
+      return initialUrlParams.phase;
+    }
+    return 'main';
+  });
+  const [selectedParticipant, setSelectedParticipant] = useState<string>(() => {
+    if (initialUrlParams.name) return decodeURIComponent(initialUrlParams.name);
+    return '';
+  });
 
   // Settings / Roster Modal State
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -80,7 +142,7 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'completed' | 'error'>('idle');
   const [syncMessage, setSyncMessage] = useState<string>('');
 
-  // Auto-detect Supabase credentials from URL params or Hash
+  // Auto-detect Supabase credentials from URL params or Hash dynamically if URL changes
   useEffect(() => {
     try {
       const urlParams = new URLSearchParams(window.location.search);
@@ -117,16 +179,28 @@ export default function App() {
     // Initial Pull & Sync
     const syncFromRemote = async () => {
       try {
+        setSyncStatus('syncing');
         const remote = await fetchAllFromSupabase();
         if (!isMounted) return;
         if (remote.sessions && remote.sessions.length > 0) {
           setSessions(remote.sessions);
+          if (initialUrlParams.session) {
+            const match = remote.sessions.find((s) => s.id === initialUrlParams.session);
+            if (match) {
+              setActiveSessionIdState(match.id);
+            }
+          }
         }
         if (remote.records && remote.records.length > 0) {
           setRecords(remote.records);
         }
+        setSyncStatus('completed');
+        setTimeout(() => {
+          if (isMounted) setSyncStatus('idle');
+        }, 2000);
       } catch (err) {
         console.warn('Supabase remote sync err:', err);
+        if (isMounted) setSyncStatus('idle');
       }
     };
 
@@ -162,7 +236,7 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [supabaseConfig.url, supabaseConfig.anonKey, supabaseConfig.realtimeEnabled]);
+  }, [supabaseConfig.url, supabaseConfig.anonKey, supabaseConfig.realtimeEnabled, initialUrlParams.session]);
 
   // Handle Manual Full Sync
   const handleTriggerSyncNow = async () => {
