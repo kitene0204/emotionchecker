@@ -54,7 +54,13 @@ export default function App() {
 
   // Settings / Roster Modal State
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'roster' | 'sessions' | 'supabase' | 'sheets'>('roster');
   const [isShareQrOpen, setIsShareQrOpen] = useState<boolean>(false);
+
+  const handleOpenSettings = (tab: 'roster' | 'sessions' | 'supabase' | 'sheets' = 'roster') => {
+    setSettingsInitialTab(tab);
+    setIsSettingsOpen(true);
+  };
 
   // Success Feedback Modal State
   const [successInfo, setSuccessInfo] = useState<{
@@ -161,7 +167,7 @@ export default function App() {
   // Handle Manual Full Sync
   const handleTriggerSyncNow = async () => {
     if (!supabaseConfig.url || !supabaseConfig.anonKey) {
-      setIsSettingsOpen(true);
+      handleOpenSettings('supabase');
       return;
     }
 
@@ -305,7 +311,7 @@ export default function App() {
             activeSession={activeSession}
             sessions={sessions}
             onSelectSession={handleSelectSession}
-            onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenSettings={() => handleOpenSettings('roster')}
             onOpenShareQr={() => setIsShareQrOpen(true)}
             supabaseConfig={supabaseConfig}
             syncStatus={syncStatus}
@@ -359,7 +365,7 @@ export default function App() {
                       records={records}
                       onStartPhase={(phase) => setCurrentPhase(phase)}
                       onOpenProjector={() => setCurrentView('projector')}
-                      onOpenSettings={() => setIsSettingsOpen(true)}
+                      onOpenSettings={() => handleOpenSettings('roster')}
                       onOpenShareQr={() => setIsShareQrOpen(true)}
                       supabaseConfig={supabaseConfig}
                       syncStatus={syncStatus}
@@ -417,6 +423,7 @@ export default function App() {
               saveSupabaseConfig(updated);
             }}
             onTriggerSyncNow={handleTriggerSyncNow}
+            initialTab={settingsInitialTab}
           />
 
           {/* Share Link & QR Code Modal */}

@@ -41,6 +41,7 @@ interface RosterSettingsModalProps {
   supabaseConfig: SupabaseConfig;
   onUpdateSupabaseConfig: (config: SupabaseConfig) => void;
   onTriggerSyncNow?: () => Promise<void>;
+  initialTab?: 'roster' | 'sessions' | 'supabase' | 'sheets';
 }
 
 export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
@@ -55,8 +56,16 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
   supabaseConfig,
   onUpdateSupabaseConfig,
   onTriggerSyncNow,
+  initialTab = 'roster',
 }) => {
-  const [activeTab, setActiveTab] = useState<'roster' | 'sessions' | 'supabase' | 'sheets'>('roster');
+  const [activeTab, setActiveTab] = useState<'roster' | 'sessions' | 'supabase' | 'sheets'>(initialTab);
+
+  // Update activeTab when initialTab changes or modal opens
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
 
   // Selected Session for Editing in Modal
   const [targetSessionId, setTargetSessionId] = useState<string>(activeSession?.id || '');
@@ -955,7 +964,7 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
 
                 {/* Action Buttons */}
                 <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={handleTestSupabase}
@@ -979,6 +988,23 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${isSyncingNow ? 'animate-spin' : ''}`} />
                         <span>{isSyncingNow ? '동기화 중...' : '지금 즉시 전체 동기화'}</span>
+                      </button>
+                    )}
+
+                    {tempSupabaseUrl && tempSupabaseKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const base = window.location.origin + window.location.pathname;
+                          const url = `${base}?supa_url=${encodeURIComponent(tempSupabaseUrl.trim())}&supa_key=${encodeURIComponent(tempSupabaseKey.trim())}`;
+                          navigator.clipboard.writeText(url);
+                          triggerToast('다른 브라우저(Edge 등)/기기에서 바로 열 수 있는 자동 연동 링크가 복사되었습니다!');
+                        }}
+                        className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                        title="이 링크를 Edge 브라우저나 스마트폰에서 열면 설정 입력 없이 즉시 실시간 동기화됩니다"
+                      >
+                        <Copy className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>다른 브라우저(Edge)/기기 연동 링크 복사</span>
                       </button>
                     )}
                   </div>
