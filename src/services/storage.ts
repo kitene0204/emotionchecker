@@ -88,20 +88,30 @@ export function saveRecords(records: AttendanceRecord[]): void {
 }
 
 // --- Google Sheets Config ---
+export const DEFAULT_GAS_WEBHOOK_URL =
+  'https://script.google.com/macros/s/AKfycbwERwmzfZbdbLDFMLazvIQj4yheCTi2_pvchaOLveOo9-ZRTU2zf4KX66iVsXW0KdCl/exec';
+
 export function getGoogleSheetsConfig(): GoogleSheetsConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.SHEETS_CONFIG);
     if (!raw) {
       const initial: GoogleSheetsConfig = {
-        webhookUrl: '',
+        webhookUrl: DEFAULT_GAS_WEBHOOK_URL,
         autoSync: true,
       };
       localStorage.setItem(STORAGE_KEYS.SHEETS_CONFIG, JSON.stringify(initial));
       return initial;
     }
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    // If webhookUrl is empty, supply the configured URL
+    if (!parsed.webhookUrl) {
+      parsed.webhookUrl = DEFAULT_GAS_WEBHOOK_URL;
+      parsed.autoSync = true;
+      localStorage.setItem(STORAGE_KEYS.SHEETS_CONFIG, JSON.stringify(parsed));
+    }
+    return parsed;
   } catch {
-    return { webhookUrl: '', autoSync: true };
+    return { webhookUrl: DEFAULT_GAS_WEBHOOK_URL, autoSync: true };
   }
 }
 
@@ -114,30 +124,28 @@ export async function syncRecordToGoogleSheets(
   record: AttendanceRecord,
   webhookUrl: string
 ): Promise<{ success: boolean; message: string }> {
-  if (!webhookUrl || !webhookUrl.trim().startsWith('http')) {
+  const targetUrl = webhookUrl?.trim() || DEFAULT_GAS_WEBHOOK_URL;
+  if (!targetUrl || !targetUrl.startsWith('http')) {
     return { success: false, message: '유효한 Google Apps Script 웹앱 URL이 설정되지 않았습니다.' };
   }
 
   try {
-    // GAS allows POST request with payload
-    const response = await fetch(webhookUrl, {
+    // GAS allows POST request with payload. mode: 'no-cors' prevents browser CORS block
+    await fetch(targetUrl, {
       method: 'POST',
+      mode: 'no-cors',
       headers: {
         'Content-Type': 'text/plain;charset=utf-8',
       },
       body: JSON.stringify(record),
     });
 
-    if (response.ok || response.type === 'opaque') {
-      return { success: true, message: '구글 스프레드시트에 성공적으로 기록되었습니다.' };
-    }
-    return { success: true, message: '구글 스프레드시트로 전송 요청을 완료했습니다.' };
+    return { success: true, message: '구글 스프레드시트에 성공적으로 기록되었습니다.' };
   } catch (err: any) {
-    console.warn('Google Sheets sync notice (may be blocked by CORS or network):', err);
-    // In many GAS web apps, CORS throws on the browser client, but the request might still arrive or be stored locally
+    console.warn('Google Sheets sync notice:', err);
     return {
       success: false,
-      message: `전송 중 확인 필요: ${err?.message || '네트워크 상태 확인 필요'}. 로컬에는 안전하게 저장되었습니다.`,
+      message: `전송 중 알림: ${err?.message || '로컬에는 안전하게 저장되었습니다.'}`,
     };
   }
 }
