@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'path';
+import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 
 const app = express();
@@ -7,10 +8,12 @@ const PORT = 3000;
 
 app.use(express.json({ limit: '10mb' }));
 
+const DATA_STORE_FILE = path.join(process.cwd(), 'mind_data_store.json');
+
 // --- Default In-Memory / Server-Side State ---
 const today = new Date().toISOString().split('T')[0];
 
-let sessions = [
+const DEFAULT_SESSIONS = [
   {
     id: 'session-2026-01',
     name: '2026 에듀테크 & AI 교원 역량강화 직무연수',
@@ -33,7 +36,8 @@ let sessions = [
       '신예원',
       '권민재',
     ],
-    createdAt: new Date().toISOString(),
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
   },
   {
     id: 'session-2026-02',
@@ -50,11 +54,12 @@ let sessions = [
       '서가을',
       '류재현',
     ],
-    createdAt: new Date().toISOString(),
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
   },
 ];
 
-let records = [
+const DEFAULT_RECORDS = [
   {
     id: 'rec-1',
     sessionId: 'session-2026-01',
@@ -212,6 +217,8 @@ let records = [
   },
 ];
 
+let sessions: any[] = DEFAULT_SESSIONS;
+let records: any[] = DEFAULT_RECORDS;
 let activeSessionId = 'session-2026-01';
 
 let supabaseConfig = {
@@ -226,6 +233,52 @@ let sheetsConfig = {
   webhookUrl: 'https://script.google.com/macros/s/AKfycbwERwmzfZbdbLDFMLazvIQj4yheCTi2_pvchaOLveOo9-ZRTU2zf4KX66iVsXW0KdCl/exec',
   autoSync: true,
 };
+
+// --- Disk Storage Helpers ---
+function loadStoreFromDisk() {
+  try {
+    if (fs.existsSync(DATA_STORE_FILE)) {
+      const raw = fs.readFileSync(DATA_STORE_FILE, 'utf-8');
+      const data = JSON.parse(raw);
+      if (Array.isArray(data.sessions) && data.sessions.length > 0) {
+        sessions = data.sessions;
+      }
+      if (Array.isArray(data.records)) {
+        records = data.records;
+      }
+      if (data.activeSessionId) {
+        activeSessionId = data.activeSessionId;
+      }
+      if (data.supabaseConfig) {
+        supabaseConfig = data.supabaseConfig;
+      }
+      if (data.sheetsConfig) {
+        sheetsConfig = data.sheetsConfig;
+      }
+    }
+  } catch (err) {
+    console.warn('Could not read disk store:', err);
+  }
+}
+
+function saveStoreToDisk() {
+  try {
+    const data = {
+      sessions,
+      records,
+      activeSessionId,
+      supabaseConfig,
+      sheetsConfig,
+      lastSavedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(DATA_STORE_FILE, JSON.stringify(data, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn('Could not write disk store:', err);
+  }
+}
+
+// Load on boot
+loadStoreFromDisk();
 
 // --- Server-Sent Events (SSE) Real-Time Broadcast Clients ---
 const sseClients = new Set<express.Response>();
@@ -261,7 +314,7 @@ app.get('/api/events', (req, res) => {
 
   sseClients.add(res);
 
-  // Send initial snapshot
+  // Send initial snapshot with latest server state
   res.write(`data: ${JSON.stringify({ type: 'init', data: { sessions, records, activeSessionId } })}\n\n`);
 
   req.on('close', () => {
@@ -269,7 +322,7 @@ app.get('/api/events', (req, res) => {
   });
 });
 
-// GET /api/sync : get full server snapshot
+// GET /api/sync : get authoritative server snapshot
 app.get('/api/sync', (req, res) => {
   res.json({
     success: true,
@@ -281,7 +334,7 @@ app.get('/api/sync', (req, res) => {
   });
 });
 
-// POST /api/sync : bidirectional merge & sync
+// POST /api/sync : smart bidirectional merge & sync
 app.post('/api/sync', (req, res) => {
   const {
     sessions: clientSessions,
@@ -291,12 +344,27 @@ app.post('/api/sync', (req, res) => {
     sheetsConfig: clientSheetsConfig,
   } = req.body || {};
 
-  // Merge Sessions
+  // Smart Merge Sessions:
+  // Never overwrite an edited server session with a client's old/default session!
   if (Array.isArray(clientSessions) && clientSessions.length > 0) {
     const sessionMap = new Map(sessions.map((s) => [s.id, s]));
-    for (const s of clientSessions) {
-      if (s && s.id) {
-        sessionMap.set(s.id, s);
+
+    for (const clientSess of clientSessions) {
+      if (!clientSess || !clientSess.id) continue;
+      const existing = sessionMap.get(clientSess.id);
+
+      if (!existing) {
+        // Brand new session from client
+        sessionMap.set(clientSess.id, clientSess);
+      } else {
+        // Compare updatedAt timestamps
+        const clientUpdated = clientSess.updatedAt ? new Date(clientSess.updatedAt).getTime() : 0;
+        const serverUpdated = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
+
+        // If client session is explicitly newer, update server
+        if (clientUpdated > serverUpdated) {
+          sessionMap.set(clientSess.id, clientSess);
+        }
       }
     }
     sessions = Array.from(sessionMap.values());
@@ -314,7 +382,10 @@ app.post('/api/sync', (req, res) => {
   }
 
   if (clientActiveSessionId && typeof clientActiveSessionId === 'string') {
-    activeSessionId = clientActiveSessionId;
+    // Only update activeSessionId if found in sessions
+    if (sessions.some((s) => s.id === clientActiveSessionId)) {
+      activeSessionId = clientActiveSessionId;
+    }
   }
 
   if (clientSupabaseConfig?.url && clientSupabaseConfig?.anonKey) {
@@ -335,6 +406,7 @@ app.post('/api/sync', (req, res) => {
     };
   }
 
+  saveStoreToDisk();
   broadcastSSE('sync', { sessions, records, activeSessionId });
 
   res.json({
@@ -345,6 +417,26 @@ app.post('/api/sync', (req, res) => {
     supabaseConfig,
     sheetsConfig,
   });
+});
+
+// POST /api/sessions : save sessions list explicitly
+app.post('/api/sessions', (req, res) => {
+  const { sessions: newSessions, activeSessionId: newActiveId } = req.body || {};
+  if (Array.isArray(newSessions)) {
+    const nowIso = new Date().toISOString();
+    // Ensure all sessions have valid updatedAt
+    sessions = newSessions.map((s) => ({
+      ...s,
+      updatedAt: s.updatedAt || nowIso,
+    }));
+  }
+  if (newActiveId) {
+    activeSessionId = newActiveId;
+  }
+
+  saveStoreToDisk();
+  broadcastSSE('sessions_updated', { sessions, activeSessionId });
+  res.json({ success: true, sessions, activeSessionId });
 });
 
 // POST /api/records : submit attendance record (from smartphone / web)
@@ -361,6 +453,8 @@ app.post('/api/records', async (req, res) => {
   } else {
     records.push(record);
   }
+
+  saveStoreToDisk();
 
   // Broadcast instantly to all clients via SSE
   broadcastSSE('record_saved', { record, records });
@@ -384,20 +478,6 @@ app.post('/api/records', async (req, res) => {
   });
 });
 
-// POST /api/sessions : save sessions list
-app.post('/api/sessions', (req, res) => {
-  const { sessions: newSessions, activeSessionId: newActiveId } = req.body || {};
-  if (Array.isArray(newSessions)) {
-    sessions = newSessions;
-  }
-  if (newActiveId) {
-    activeSessionId = newActiveId;
-  }
-
-  broadcastSSE('sessions_updated', { sessions, activeSessionId });
-  res.json({ success: true, sessions, activeSessionId });
-});
-
 // POST /api/config/supabase : update supabase config on server
 app.post('/api/config/supabase', (req, res) => {
   const { url, anonKey, autoSync, realtimeEnabled } = req.body || {};
@@ -408,6 +488,7 @@ app.post('/api/config/supabase', (req, res) => {
     realtimeEnabled: realtimeEnabled ?? true,
     lastSyncedAt: new Date().toISOString(),
   };
+  saveStoreToDisk();
   res.json({ success: true, supabaseConfig });
 });
 

@@ -43,6 +43,7 @@ export interface SessionInfo {
   participants: string[];
   description?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface MatchedComparison {

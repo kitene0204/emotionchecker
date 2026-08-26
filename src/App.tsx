@@ -235,15 +235,39 @@ export default function App() {
           const payload = JSON.parse(event.data);
           if (payload.type === 'record_saved' && payload.data?.records) {
             setRecords(payload.data.records);
+            localStorage.setItem('mind_attendance_records_v1', JSON.stringify(payload.data.records));
           } else if (payload.type === 'sessions_updated' && payload.data?.sessions) {
             setSessions(payload.data.sessions);
+            localStorage.setItem('mind_attendance_sessions_v1', JSON.stringify(payload.data.sessions));
+            if (payload.data.activeSessionId) {
+              setActiveSessionIdState(payload.data.activeSessionId);
+              localStorage.setItem('mind_attendance_active_session_v1', payload.data.activeSessionId);
+            }
+          } else if (payload.type === 'sync' && payload.data) {
+            if (payload.data.records) {
+              setRecords(payload.data.records);
+              localStorage.setItem('mind_attendance_records_v1', JSON.stringify(payload.data.records));
+            }
+            if (payload.data.sessions) {
+              setSessions(payload.data.sessions);
+              localStorage.setItem('mind_attendance_sessions_v1', JSON.stringify(payload.data.sessions));
+            }
+            if (payload.data.activeSessionId) {
+              setActiveSessionIdState(payload.data.activeSessionId);
+              localStorage.setItem('mind_attendance_active_session_v1', payload.data.activeSessionId);
+            }
+          } else if (payload.type === 'init' && payload.data) {
+            if (payload.data.sessions && Array.isArray(payload.data.sessions) && payload.data.sessions.length > 0) {
+              setSessions(payload.data.sessions);
+              localStorage.setItem('mind_attendance_sessions_v1', JSON.stringify(payload.data.sessions));
+            }
+            if (payload.data.records && Array.isArray(payload.data.records)) {
+              setRecords(payload.data.records);
+              localStorage.setItem('mind_attendance_records_v1', JSON.stringify(payload.data.records));
+            }
             if (payload.data.activeSessionId) {
               setActiveSessionIdState(payload.data.activeSessionId);
             }
-          } else if (payload.type === 'sync' && payload.data) {
-            if (payload.data.records) setRecords(payload.data.records);
-            if (payload.data.sessions) setSessions(payload.data.sessions);
-            if (payload.data.activeSessionId) setActiveSessionIdState(payload.data.activeSessionId);
           }
         } catch {
           // ignore parse error

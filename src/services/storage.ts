@@ -42,26 +42,57 @@ export function getStoredSessions(): SessionInfo[] {
 }
 
 export function saveSessions(sessions: SessionInfo[]): void {
-  localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
+  const nowIso = new Date().toISOString();
+  const ensuredSessions = sessions.map((s) => ({
+    ...s,
+    updatedAt: s.updatedAt || nowIso,
+  }));
+
+  localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(ensuredSessions));
   // Push to server so other devices get updated sessions
   try {
     fetch('/api/sessions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessions, activeSessionId: getActiveSessionId() }),
+      body: JSON.stringify({ sessions: ensuredSessions, activeSessionId: getActiveSessionId() }),
     }).catch(() => {});
   } catch {
     // ignore
   }
 
   if (isSupabaseConfigured()) {
-    pushSessionsToSupabase(sessions).catch((e) =>
+    pushSessionsToSupabase(ensuredSessions).catch((e) =>
       console.warn('Supabase sessions sync notice:', e)
     );
   }
 }
 
 // --- Server-Side Bidirectional Sync Helper ---
+export async function fetchServerSnapshot(): Promise<{
+  sessions?: SessionInfo[];
+  records?: AttendanceRecord[];
+  activeSessionId?: string;
+  supabaseConfig?: any;
+  sheetsConfig?: any;
+} | null> {
+  try {
+    const res = await fetch('/api/sync');
+    if (res.ok) {
+      const data = await res.json();
+      if (data.sessions && Array.isArray(data.sessions) && data.sessions.length > 0) {
+        localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(data.sessions));
+      }
+      if (data.records && Array.isArray(data.records)) {
+        localStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(data.records));
+      }
+      return data;
+    }
+  } catch (e) {
+    console.warn('Failed to fetch server snapshot:', e);
+  }
+  return null;
+}
+
 export async function syncWithServer(
   localSessions: SessionInfo[],
   localRecords: AttendanceRecord[],

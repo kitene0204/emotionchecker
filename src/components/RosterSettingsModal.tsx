@@ -191,6 +191,7 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
       }
     }
 
+    const nowIso = new Date().toISOString();
     const updatedSessions = sessions.map((s) => {
       if (s.id === currentEditingSession.id) {
         return {
@@ -199,6 +200,7 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
           date: sessionDate || s.date,
           description: sessionDescription.trim(),
           participants: updatedParticipants,
+          updatedAt: nowIso,
         };
       }
       return s;
@@ -289,12 +291,14 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
 
     const parsed = parseNamesFromText(newSessionRosterText);
     const newId = `session-${Date.now()}`;
+    const nowIso = new Date().toISOString();
     const newSessionObj: SessionInfo = {
       id: newId,
       name: newSessionName.trim(),
-      date: newSessionDate || new Date().toISOString().split('T')[0],
+      date: newSessionDate || nowIso.split('T')[0],
       description: '새로 개설된 연수 과정',
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
       participants:
         parsed.length > 0
           ? parsed
