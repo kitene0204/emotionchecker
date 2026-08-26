@@ -207,6 +207,7 @@ export const RosterSettingsModal: React.FC<RosterSettingsModalProps> = ({
     });
 
     onUpdateSessions(updatedSessions);
+    onSelectSession(currentEditingSession.id);
     triggerToast(`'${sessionName.trim()}' 연수생 명단(${updatedParticipants.length}명)이 성공적으로 저장되었습니다!`);
   };
 

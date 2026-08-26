@@ -194,7 +194,11 @@ export default function App() {
             const match = serverData.sessions.find((s) => s.id === initialUrlParams.session);
             if (match) {
               setActiveSessionIdState(match.id);
+              localStorage.setItem('mind_attendance_active_session_v1', match.id);
             }
+          } else if (serverData.activeSessionId) {
+            setActiveSessionIdState(serverData.activeSessionId);
+            localStorage.setItem('mind_attendance_active_session_v1', serverData.activeSessionId);
           }
         }
         if (serverData.records && serverData.records.length > 0) {
@@ -217,6 +221,16 @@ export default function App() {
           if (!isMounted) return;
           if (remote.sessions && remote.sessions.length > 0) {
             setSessions(remote.sessions);
+            if (initialUrlParams.session) {
+              const match = remote.sessions.find((s) => s.id === initialUrlParams.session);
+              if (match) {
+                setActiveSessionIdState(match.id);
+                localStorage.setItem('mind_attendance_active_session_v1', match.id);
+              }
+            } else if (!remote.sessions.some((s) => s.id === activeSessionId)) {
+              setActiveSessionIdState(remote.sessions[0].id);
+              localStorage.setItem('mind_attendance_active_session_v1', remote.sessions[0].id);
+            }
           }
           if (remote.records && remote.records.length > 0) {
             setRecords(remote.records);
@@ -600,6 +614,11 @@ export default function App() {
             onUpdateSupabaseConfig={(updated) => {
               setSupabaseConfigState(updated);
               saveSupabaseConfig(updated);
+              if (updated.url && updated.anonKey) {
+                pushAllToSupabase(sessions, records).catch((e) =>
+                  console.warn('Initial Supabase push note:', e)
+                );
+              }
             }}
             onTriggerSyncNow={handleTriggerSyncNow}
             initialTab={settingsInitialTab}
