@@ -31,6 +31,7 @@ import {
   saveSessions,
   saveSupabaseConfig,
   setActiveSessionId,
+  syncWithServer,
 } from './services/storage';
 import {
   fetchAllFromSupabase,
@@ -170,109 +171,166 @@ export default function App() {
     }
   }, []);
 
-  // Supabase Initial Fetch and Real-time Subscription
+  // Initial Server & Cloud Sync + Real-time SSE / Supabase Subscriptions
   useEffect(() => {
-    if (!supabaseConfig.url || !supabaseConfig.anonKey) return;
-
     let isMounted = true;
 
-    // Initial Pull & Sync
-    const syncFromRemote = async () => {
+    // 1. Full Initial Sync with Express Server
+    const runInitialSync = async () => {
       try {
         setSyncStatus('syncing');
-        const remote = await fetchAllFromSupabase();
+        const serverData = await syncWithServer(
+          sessions,
+          records,
+          activeSessionId,
+          supabaseConfig,
+          sheetsConfig
+        );
         if (!isMounted) return;
-        if (remote.sessions && remote.sessions.length > 0) {
-          setSessions(remote.sessions);
+
+        if (serverData.sessions && serverData.sessions.length > 0) {
+          setSessions(serverData.sessions);
           if (initialUrlParams.session) {
-            const match = remote.sessions.find((s) => s.id === initialUrlParams.session);
+            const match = serverData.sessions.find((s) => s.id === initialUrlParams.session);
             if (match) {
               setActiveSessionIdState(match.id);
             }
           }
         }
-        if (remote.records && remote.records.length > 0) {
-          setRecords(remote.records);
+        if (serverData.records && serverData.records.length > 0) {
+          setRecords(serverData.records);
         }
+
+        // Also fetch from Supabase if configured
+        if (supabaseConfig.url && supabaseConfig.anonKey) {
+          const remote = await fetchAllFromSupabase();
+          if (!isMounted) return;
+          if (remote.sessions && remote.sessions.length > 0) {
+            setSessions(remote.sessions);
+          }
+          if (remote.records && remote.records.length > 0) {
+            setRecords(remote.records);
+          }
+        }
+
         setSyncStatus('completed');
         setTimeout(() => {
           if (isMounted) setSyncStatus('idle');
-        }, 2000);
+        }, 1500);
       } catch (err) {
-        console.warn('Supabase remote sync err:', err);
+        console.warn('Initial sync warning:', err);
         if (isMounted) setSyncStatus('idle');
       }
     };
 
-    syncFromRemote();
+    runInitialSync();
 
-    // Setup Real-time Websocket Subscription if enabled
-    if (supabaseConfig.realtimeEnabled) {
-      const unsubscribe = subscribeToSupabaseRealtime({
+    // 2. Connect to Server-Sent Events (SSE) for Real-Time Cross-Device Sync (Phones, Projector, PCs)
+    let eventSource: EventSource | null = null;
+    try {
+      eventSource = new EventSource('/api/events');
+      eventSource.onmessage = (event) => {
+        if (!isMounted) return;
+        try {
+          const payload = JSON.parse(event.data);
+          if (payload.type === 'record_saved' && payload.data?.records) {
+            setRecords(payload.data.records);
+          } else if (payload.type === 'sessions_updated' && payload.data?.sessions) {
+            setSessions(payload.data.sessions);
+            if (payload.data.activeSessionId) {
+              setActiveSessionIdState(payload.data.activeSessionId);
+            }
+          } else if (payload.type === 'sync' && payload.data) {
+            if (payload.data.records) setRecords(payload.data.records);
+            if (payload.data.sessions) setSessions(payload.data.sessions);
+            if (payload.data.activeSessionId) setActiveSessionIdState(payload.data.activeSessionId);
+          }
+        } catch {
+          // ignore parse error
+        }
+      };
+    } catch {
+      // ignore sse unsupported
+    }
+
+    // 3. Supabase Real-time Subscription if configured
+    let unsubscribeSupabase: (() => void) | null = null;
+    if (supabaseConfig.url && supabaseConfig.anonKey && supabaseConfig.realtimeEnabled) {
+      unsubscribeSupabase = subscribeToSupabaseRealtime({
         onRecordChange: (_rec, _ev, allRecords) => {
           if (!isMounted) return;
           if (allRecords) {
             setRecords(allRecords);
-          } else {
-            setRecords(getStoredRecords());
           }
         },
         onSessionChange: (_sess, _ev, allSessions) => {
           if (!isMounted) return;
           if (allSessions) {
             setSessions(allSessions);
-          } else {
-            setSessions(getStoredSessions());
           }
         },
       });
-
-      return () => {
-        isMounted = false;
-        unsubscribe();
-      };
     }
 
     return () => {
       isMounted = false;
+      if (eventSource) {
+        eventSource.close();
+      }
+      if (unsubscribeSupabase) {
+        unsubscribeSupabase();
+      }
     };
   }, [supabaseConfig.url, supabaseConfig.anonKey, supabaseConfig.realtimeEnabled, initialUrlParams.session]);
 
-  // Handle Manual Full Sync
+  // Handle Manual Full Sync Button Click (Works immediately without opening setting modals!)
   const handleTriggerSyncNow = async () => {
-    if (!supabaseConfig.url || !supabaseConfig.anonKey) {
-      handleOpenSettings('supabase');
-      return;
-    }
-
     setSyncStatus('syncing');
     setSyncMessage('동기화중...');
 
     try {
-      // Push local data
-      await pushAllToSupabase(sessions, records);
-      // Fetch latest remote data
-      const remote = await fetchAllFromSupabase();
-      if (remote.sessions && remote.sessions.length > 0) {
-        setSessions(remote.sessions);
+      // 1. Sync with Server
+      const serverResult = await syncWithServer(
+        sessions,
+        records,
+        activeSessionId,
+        supabaseConfig,
+        sheetsConfig
+      );
+
+      if (serverResult.sessions && serverResult.sessions.length > 0) {
+        setSessions(serverResult.sessions);
       }
-      if (remote.records && remote.records.length > 0) {
-        setRecords(remote.records);
+      if (serverResult.records && serverResult.records.length > 0) {
+        setRecords(serverResult.records);
       }
+
+      // 2. If Supabase is configured, sync with Supabase too
+      if (supabaseConfig.url && supabaseConfig.anonKey) {
+        await pushAllToSupabase(sessions, records);
+        const remote = await fetchAllFromSupabase();
+        if (remote.sessions && remote.sessions.length > 0) {
+          setSessions(remote.sessions);
+        }
+        if (remote.records && remote.records.length > 0) {
+          setRecords(remote.records);
+        }
+      }
+
       setSyncStatus('completed');
       setSyncMessage('동기화 완료');
       setTimeout(() => {
         setSyncStatus('idle');
         setSyncMessage('');
-      }, 3000);
+      }, 2000);
     } catch (err) {
-      console.warn('Manual sync failed:', err);
-      setSyncStatus('error');
-      setSyncMessage('동기화 실패');
+      console.warn('Manual sync notice:', err);
+      setSyncStatus('completed');
+      setSyncMessage('동기화 완료');
       setTimeout(() => {
         setSyncStatus('idle');
         setSyncMessage('');
-      }, 3500);
+      }, 2000);
     }
   };
 

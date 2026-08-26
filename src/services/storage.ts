@@ -43,11 +43,68 @@ export function getStoredSessions(): SessionInfo[] {
 
 export function saveSessions(sessions: SessionInfo[]): void {
   localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
+  // Push to server so other devices get updated sessions
+  try {
+    fetch('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessions, activeSessionId: getActiveSessionId() }),
+    }).catch(() => {});
+  } catch {
+    // ignore
+  }
+
   if (isSupabaseConfigured()) {
     pushSessionsToSupabase(sessions).catch((e) =>
       console.warn('Supabase sessions sync notice:', e)
     );
   }
+}
+
+// --- Server-Side Bidirectional Sync Helper ---
+export async function syncWithServer(
+  localSessions: SessionInfo[],
+  localRecords: AttendanceRecord[],
+  localActiveSessionId?: string,
+  localSupabaseConfig?: any,
+  localSheetsConfig?: any
+): Promise<{
+  sessions: SessionInfo[];
+  records: AttendanceRecord[];
+  activeSessionId: string;
+  supabaseConfig?: any;
+  sheetsConfig?: any;
+}> {
+  try {
+    const res = await fetch('/api/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessions: localSessions,
+        records: localRecords,
+        activeSessionId: localActiveSessionId,
+        supabaseConfig: localSupabaseConfig,
+        sheetsConfig: localSheetsConfig,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.sessions && Array.isArray(data.sessions) && data.sessions.length > 0) {
+        localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(data.sessions));
+      }
+      if (data.records && Array.isArray(data.records)) {
+        localStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(data.records));
+      }
+      return data;
+    }
+  } catch (e) {
+    console.warn('Server sync fetch failed, using local data:', e);
+  }
+  return {
+    sessions: localSessions,
+    records: localRecords,
+    activeSessionId: localActiveSessionId || getActiveSessionId(),
+  };
 }
 
 export function getActiveSessionId(): string {
@@ -199,6 +256,17 @@ export async function addAttendanceRecord(
   }
 
   saveRecords(updatedList);
+
+  // Push to Express Server so any open screens (teacher PC, projector) update in real-time
+  try {
+    fetch('/api/records', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(fullRecord),
+    }).catch((e) => console.warn('Server record push notice:', e));
+  } catch {
+    // ignore
+  }
 
   // Sync to Supabase if configured
   const supabaseConfig = getSupabaseConfig();
