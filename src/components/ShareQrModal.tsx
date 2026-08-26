@@ -12,14 +12,16 @@ import {
   Sparkles,
   Users,
   Presentation,
+  Zap,
 } from 'lucide-react';
-import { SessionInfo } from '../types';
+import { SessionInfo, SupabaseConfig } from '../types';
 
 interface ShareQrModalProps {
   isOpen: boolean;
   onClose: () => void;
   activeSession: SessionInfo | null;
   onOpenProjector?: () => void;
+  supabaseConfig?: SupabaseConfig;
 }
 
 export const ShareQrModal: React.FC<ShareQrModalProps> = ({
@@ -27,17 +29,33 @@ export const ShareQrModal: React.FC<ShareQrModalProps> = ({
   onClose,
   activeSession,
   onOpenProjector,
+  supabaseConfig,
 }) => {
   const [copied, setCopied] = useState(false);
   const [copiedInstruction, setCopiedInstruction] = useState(false);
+  const [includeCloudSync, setIncludeCloudSync] = useState(true);
   const qrRef = useRef<HTMLDivElement>(null);
+
+  const hasCloudConfig = Boolean(supabaseConfig?.url && supabaseConfig?.anonKey);
 
   // Compute shareable URL
   const currentOrigin =
     typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
-  const shareUrl = activeSession
-    ? `${currentOrigin}?session=${encodeURIComponent(activeSession.id)}`
-    : currentOrigin;
+
+  let shareUrl = currentOrigin;
+  const params = new URLSearchParams();
+  if (activeSession) {
+    params.set('session', activeSession.id);
+  }
+  if (hasCloudConfig && includeCloudSync && supabaseConfig) {
+    params.set('supa_url', supabaseConfig.url);
+    params.set('supa_key', supabaseConfig.anonKey);
+  }
+
+  const paramString = params.toString();
+  if (paramString) {
+    shareUrl = `${currentOrigin}?${paramString}`;
+  }
 
   // Handle ESC key
   useEffect(() => {

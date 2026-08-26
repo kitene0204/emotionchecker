@@ -12,6 +12,7 @@ import {
   MessageSquare,
   ArrowRight,
   TrendingUp,
+  Check,
 } from 'lucide-react';
 import { AttendanceRecord, EmotionCategoryKey, PhaseType, SessionInfo } from '../types';
 import { EMOTION_CATEGORIES } from '../constants/emotions';
@@ -20,13 +21,21 @@ interface ProjectorViewProps {
   session: SessionInfo;
   records: AttendanceRecord[];
   onClose: () => void;
+  syncStatus?: 'idle' | 'syncing' | 'completed' | 'error';
+  syncMessage?: string;
+  onTriggerSyncNow?: () => void;
 }
 
 export const ProjectorView: React.FC<ProjectorViewProps> = ({
   session,
   records,
   onClose,
+  syncStatus = 'idle',
+  syncMessage = '',
+  onTriggerSyncNow,
 }) => {
+  const isSyncing = syncStatus === 'syncing';
+  const isCompleted = syncStatus === 'completed';
   const [activeTab, setActiveTab] = useState<'before' | 'after' | 'compare'>('before');
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -157,6 +166,34 @@ export const ProjectorView: React.FC<ProjectorViewProps> = ({
             <TrendingUp className="w-4 h-4 text-purple-300" />
             <span>비포&애프터 비교</span>
           </button>
+
+          {/* Manual Sync Button */}
+          {onTriggerSyncNow && (
+            <button
+              id="proj-sync-btn"
+              onClick={onTriggerSyncNow}
+              disabled={isSyncing}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all border shrink-0 ${
+                isSyncing
+                  ? 'bg-emerald-950 text-emerald-300 border-emerald-700 ring-2 ring-emerald-500/50 animate-pulse'
+                  : isCompleted
+                  ? 'bg-emerald-900 text-emerald-200 border-emerald-600'
+                  : 'bg-stone-800 hover:bg-stone-700 text-stone-300 border-stone-700'
+              }`}
+              title="클라우드 실시간 동기화"
+            >
+              {isSyncing ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400 shrink-0" />
+              ) : isCompleted ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+              )}
+              <span className="whitespace-nowrap">
+                {isSyncing ? '동기화중...' : isCompleted ? '동기화 완료' : '동기화'}
+              </span>
+            </button>
+          )}
 
           <div className="w-px h-6 bg-stone-800 mx-1" />
 

@@ -17,8 +17,9 @@ import {
   UserPlus,
   QrCode,
   Share2,
+  RefreshCw,
 } from 'lucide-react';
-import { AttendanceRecord, PhaseType, SessionInfo } from '../types';
+import { AttendanceRecord, PhaseType, SessionInfo, SupabaseConfig } from '../types';
 
 interface MainSelectionProps {
   sessions: SessionInfo[];
@@ -31,6 +32,10 @@ interface MainSelectionProps {
   onOpenProjector: () => void;
   onOpenSettings?: () => void;
   onOpenShareQr?: () => void;
+  supabaseConfig?: SupabaseConfig;
+  syncStatus?: 'idle' | 'syncing' | 'completed' | 'error';
+  syncMessage?: string;
+  onTriggerSyncNow?: () => void;
 }
 
 export const MainSelection: React.FC<MainSelectionProps> = ({
@@ -44,8 +49,14 @@ export const MainSelection: React.FC<MainSelectionProps> = ({
   onOpenProjector,
   onOpenSettings,
   onOpenShareQr,
+  supabaseConfig,
+  syncStatus = 'idle',
+  syncMessage = '',
+  onTriggerSyncNow,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
+  const isSyncing = syncStatus === 'syncing';
+  const isCompleted = syncStatus === 'completed';
 
   // Filter participants in active session
   const filteredParticipants = useMemo(() => {
@@ -200,8 +211,36 @@ export const MainSelection: React.FC<MainSelectionProps> = ({
               </span>
             </div>
 
-            {/* Actions: Roster Paste + Search Box */}
+            {/* Actions: Sync + Roster Paste + Search Box */}
             <div className="flex items-center gap-2 w-full sm:w-auto">
+              {onTriggerSyncNow && (
+                <button
+                  type="button"
+                  id="main-trigger-sync-btn"
+                  onClick={onTriggerSyncNow}
+                  disabled={isSyncing}
+                  className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-2 rounded-xl transition-all border shrink-0 active:scale-95 cursor-pointer ${
+                    isSyncing
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300 ring-2 ring-emerald-200'
+                      : isCompleted
+                      ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
+                      : 'bg-stone-100 hover:bg-emerald-50 text-stone-700 hover:text-emerald-800 border-stone-200 hover:border-emerald-200'
+                  }`}
+                  title="클라우드 실시간 동기화"
+                >
+                  {isSyncing ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600 shrink-0" />
+                  ) : isCompleted ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5 text-stone-600 shrink-0" />
+                  )}
+                  <span className="whitespace-nowrap">
+                    {isSyncing ? '동기화중...' : isCompleted ? '동기화 완료' : '동기화'}
+                  </span>
+                </button>
+              )}
+
               {onOpenSettings && (
                 <button
                   type="button"

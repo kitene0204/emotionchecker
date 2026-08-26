@@ -51,6 +51,9 @@ interface AdminDashboardProps {
   onUpdateEmotions: (emotions: EmotionItem[]) => void;
   sheetsConfig: GoogleSheetsConfig;
   onUpdateSheetsConfig: (config: GoogleSheetsConfig) => void;
+  syncStatus?: 'idle' | 'syncing' | 'completed' | 'error';
+  syncMessage?: string;
+  onTriggerSyncNow?: () => void;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
@@ -64,7 +67,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onUpdateEmotions,
   sheetsConfig,
   onUpdateSheetsConfig,
+  syncStatus = 'idle',
+  syncMessage = '',
+  onTriggerSyncNow,
 }) => {
+  const isSyncing = syncStatus === 'syncing';
+  const isCompleted = syncStatus === 'completed';
   const [activeTab, setActiveTab] = useState<'analytics' | 'report' | 'roster' | 'emotions' | 'sheets'>('analytics');
   const [copiedText, setCopiedText] = useState<string | null>(null);
 
@@ -260,6 +268,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
+          {/* Manual Sync Button */}
+          {onTriggerSyncNow && (
+            <button
+              id="admin-sync-btn"
+              type="button"
+              onClick={onTriggerSyncNow}
+              disabled={isSyncing}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all border shrink-0 active:scale-95 cursor-pointer ${
+                isSyncing
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 ring-2 ring-emerald-200 animate-pulse'
+                  : isCompleted
+                  ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
+                  : 'bg-stone-100 hover:bg-emerald-50 text-stone-700 hover:text-emerald-800 border-stone-200 hover:border-emerald-200'
+              }`}
+              title="클라우드 실시간 동기화"
+            >
+              {isSyncing ? (
+                <RefreshCw className="w-4 h-4 animate-spin text-emerald-600 shrink-0" />
+              ) : isCompleted ? (
+                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <RefreshCw className="w-4 h-4 text-stone-600 shrink-0" />
+              )}
+              <span className="whitespace-nowrap font-bold">
+                {isSyncing ? '동기화중...' : isCompleted ? '동기화 완료' : '동기화'}
+              </span>
+            </button>
+          )}
+
           {/* Session Switcher */}
           <div className="flex items-center gap-2 bg-stone-50 border border-stone-300 rounded-xl px-3 py-1.5">
             <span className="text-xs text-stone-500 font-medium">분석 세션:</span>

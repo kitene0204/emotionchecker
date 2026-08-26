@@ -70,6 +70,38 @@ export default function App() {
     return found || sessions[0] || null;
   }, [sessions, activeSessionId]);
 
+  // Supabase Sync Status State
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'completed' | 'error'>('idle');
+  const [syncMessage, setSyncMessage] = useState<string>('');
+
+  // Auto-detect Supabase credentials from URL params or Hash
+  useEffect(() => {
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const supaUrl = urlParams.get('supa_url') || urlParams.get('supabase_url') || hashParams.get('supa_url') || hashParams.get('supabase_url');
+      const supaKey = urlParams.get('supa_key') || urlParams.get('supabase_key') || hashParams.get('supa_key') || hashParams.get('supabase_key');
+
+      if (supaUrl && supaKey) {
+        const decodedUrl = decodeURIComponent(supaUrl).trim();
+        const decodedKey = decodeURIComponent(supaKey).trim();
+        if (decodedUrl.startsWith('http') && decodedKey.length > 10) {
+          const updated: SupabaseConfig = {
+            url: decodedUrl,
+            anonKey: decodedKey,
+            autoSync: true,
+            realtimeEnabled: true,
+            lastSyncedAt: new Date().toISOString(),
+          };
+          setSupabaseConfigState(updated);
+          saveSupabaseConfig(updated);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // Supabase Initial Fetch and Real-time Subscription
   useEffect(() => {
     if (!supabaseConfig.url || !supabaseConfig.anonKey) return;
@@ -81,11 +113,11 @@ export default function App() {
       try {
         const remote = await fetchAllFromSupabase();
         if (!isMounted) return;
-        if (remote.sessions.length > 0) {
-          setSessions(getStoredSessions());
+        if (remote.sessions && remote.sessions.length > 0) {
+          setSessions(remote.sessions);
         }
-        if (remote.records.length > 0) {
-          setRecords(getStoredRecords());
+        if (remote.records && remote.records.length > 0) {
+          setRecords(remote.records);
         }
       } catch (err) {
         console.warn('Supabase remote sync err:', err);
@@ -97,13 +129,21 @@ export default function App() {
     // Setup Real-time Websocket Subscription if enabled
     if (supabaseConfig.realtimeEnabled) {
       const unsubscribe = subscribeToSupabaseRealtime({
-        onRecordChange: () => {
+        onRecordChange: (_rec, _ev, allRecords) => {
           if (!isMounted) return;
-          setRecords(getStoredRecords());
+          if (allRecords) {
+            setRecords(allRecords);
+          } else {
+            setRecords(getStoredRecords());
+          }
         },
-        onSessionChange: () => {
+        onSessionChange: (_sess, _ev, allSessions) => {
           if (!isMounted) return;
-          setSessions(getStoredSessions());
+          if (allSessions) {
+            setSessions(allSessions);
+          } else {
+            setSessions(getStoredSessions());
+          }
         },
       });
 
@@ -120,17 +160,39 @@ export default function App() {
 
   // Handle Manual Full Sync
   const handleTriggerSyncNow = async () => {
+    if (!supabaseConfig.url || !supabaseConfig.anonKey) {
+      setIsSettingsOpen(true);
+      return;
+    }
+
+    setSyncStatus('syncing');
+    setSyncMessage('동기화중...');
+
     try {
+      // Push local data
       await pushAllToSupabase(sessions, records);
+      // Fetch latest remote data
       const remote = await fetchAllFromSupabase();
-      if (remote.sessions.length > 0) {
-        setSessions(getStoredSessions());
+      if (remote.sessions && remote.sessions.length > 0) {
+        setSessions(remote.sessions);
       }
-      if (remote.records.length > 0) {
-        setRecords(getStoredRecords());
+      if (remote.records && remote.records.length > 0) {
+        setRecords(remote.records);
       }
+      setSyncStatus('completed');
+      setSyncMessage('동기화 완료');
+      setTimeout(() => {
+        setSyncStatus('idle');
+        setSyncMessage('');
+      }, 3000);
     } catch (err) {
       console.warn('Manual sync failed:', err);
+      setSyncStatus('error');
+      setSyncMessage('동기화 실패');
+      setTimeout(() => {
+        setSyncStatus('idle');
+        setSyncMessage('');
+      }, 3500);
     }
   };
 
@@ -227,6 +289,9 @@ export default function App() {
           session={activeSession}
           records={records}
           onClose={() => setCurrentView('participant')}
+          syncStatus={syncStatus}
+          syncMessage={syncMessage}
+          onTriggerSyncNow={handleTriggerSyncNow}
         />
       ) : (
         <>
@@ -243,6 +308,9 @@ export default function App() {
             onOpenSettings={() => setIsSettingsOpen(true)}
             onOpenShareQr={() => setIsShareQrOpen(true)}
             supabaseConfig={supabaseConfig}
+            syncStatus={syncStatus}
+            syncMessage={syncMessage}
+            onTriggerSyncNow={handleTriggerSyncNow}
           />
 
           {/* Body Content */}
@@ -272,6 +340,9 @@ export default function App() {
                     setSheetsConfig(updated);
                     saveGoogleSheetsConfig(updated);
                   }}
+                  syncStatus={syncStatus}
+                  syncMessage={syncMessage}
+                  onTriggerSyncNow={handleTriggerSyncNow}
                 />
               )
             ) : (
@@ -290,6 +361,10 @@ export default function App() {
                       onOpenProjector={() => setCurrentView('projector')}
                       onOpenSettings={() => setIsSettingsOpen(true)}
                       onOpenShareQr={() => setIsShareQrOpen(true)}
+                      supabaseConfig={supabaseConfig}
+                      syncStatus={syncStatus}
+                      syncMessage={syncMessage}
+                      onTriggerSyncNow={handleTriggerSyncNow}
                     />
                   )}
 
@@ -353,6 +428,7 @@ export default function App() {
               setIsShareQrOpen(false);
               setCurrentView('projector');
             }}
+            supabaseConfig={supabaseConfig}
           />
 
           {/* Submission Success Modal Feedback */}

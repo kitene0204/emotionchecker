@@ -1,5 +1,15 @@
 import React from 'react';
-import { HeartHandshake, Presentation, QrCode, Settings, ShieldCheck, UserCheck, Zap } from 'lucide-react';
+import {
+  CheckCircle2,
+  HeartHandshake,
+  Presentation,
+  QrCode,
+  RefreshCw,
+  Settings,
+  ShieldCheck,
+  UserCheck,
+  Zap,
+} from 'lucide-react';
 import { SessionInfo, SupabaseConfig } from '../types';
 
 interface HeaderProps {
@@ -11,6 +21,9 @@ interface HeaderProps {
   onOpenSettings?: () => void;
   onOpenShareQr?: () => void;
   supabaseConfig?: SupabaseConfig;
+  syncStatus?: 'idle' | 'syncing' | 'completed' | 'error';
+  syncMessage?: string;
+  onTriggerSyncNow?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -22,8 +35,14 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSettings,
   onOpenShareQr,
   supabaseConfig,
+  syncStatus = 'idle',
+  syncMessage = '',
+  onTriggerSyncNow,
 }) => {
   const isSupabaseActive = Boolean(supabaseConfig?.url && supabaseConfig?.anonKey);
+  const isSyncing = syncStatus === 'syncing';
+  const isCompleted = syncStatus === 'completed';
+
   return (
     <header className="bg-white/95 backdrop-blur-md border-b border-stone-200 sticky top-0 z-40">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
@@ -47,8 +66,41 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Session Selector in Header (Desktop) */}
+          {/* Session Selector & Cloud Sync Status (Desktop) */}
           <div className="hidden lg:flex items-center gap-2 shrink-0">
+            {/* Manual Sync Button */}
+            {onTriggerSyncNow && (
+              <button
+                type="button"
+                id="header-sync-btn"
+                onClick={onTriggerSyncNow}
+                disabled={isSyncing}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border shrink-0 active:scale-95 cursor-pointer ${
+                  isSyncing
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300 ring-2 ring-emerald-200 animate-pulse'
+                    : isCompleted
+                    ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
+                    : 'bg-stone-100 hover:bg-emerald-50 text-stone-700 hover:text-emerald-800 border-stone-200 hover:border-emerald-200'
+                }`}
+                title={
+                  isSupabaseActive
+                    ? '클라우드와 최신 출석 및 명단을 동기화합니다'
+                    : '클라우드 동기화 설정을 엽니다'
+                }
+              >
+                {isSyncing ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600 shrink-0" />
+                ) : isCompleted ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+                )}
+                <span className="whitespace-nowrap font-bold">
+                  {isSyncing ? '동기화중...' : isCompleted ? '동기화 완료' : '동기화'}
+                </span>
+              </button>
+            )}
+
             {isSupabaseActive && (
               <button
                 type="button"
@@ -80,6 +132,35 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Navigation View Switcher */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {/* Mobile / Tablet Manual Sync Button */}
+            {onTriggerSyncNow && (
+              <button
+                type="button"
+                id="header-sync-mobile-btn"
+                onClick={onTriggerSyncNow}
+                disabled={isSyncing}
+                className={`lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all border shrink-0 active:scale-95 ${
+                  isSyncing
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                    : isCompleted
+                    ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
+                    : 'bg-stone-100 text-stone-700 border-stone-200'
+                }`}
+                title="동기화"
+              >
+                {isSyncing ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600 shrink-0" />
+                ) : isCompleted ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5 text-stone-600 shrink-0" />
+                )}
+                <span className="whitespace-nowrap font-bold text-[11px]">
+                  {isSyncing ? '동기화중' : isCompleted ? '동기화 완료' : '동기화'}
+                </span>
+              </button>
+            )}
+
             {/* Participant Mode */}
             <button
               id="nav-participant-btn"

@@ -350,39 +350,41 @@ export async function syncAllWithSupabase(
     let mergedRecords = [...localRecords];
     let updated = false;
 
-    // Merge sessions: union by id, latest wins
+    // Merge sessions: If remote has sessions, remote is cloud source of truth!
     if (remoteSessions && remoteSessions.length > 0) {
       const sessionMap = new Map<string, SessionInfo>();
-      localSessions.forEach((s) => sessionMap.set(s.id, s));
-      remoteSessions.forEach((s) => {
+      // Remote sessions take priority
+      remoteSessions.forEach((s) => sessionMap.set(s.id, s));
+      // Add local sessions that aren't on remote yet
+      localSessions.forEach((s) => {
         if (!sessionMap.has(s.id)) {
           sessionMap.set(s.id, s);
           updated = true;
-        } else {
-          // If remote is newer or has participants, prefer remote
-          const local = sessionMap.get(s.id)!;
-          if (s.participants.length > local.participants.length || s.name !== local.name) {
-            sessionMap.set(s.id, s);
-            updated = true;
-          }
         }
       });
       mergedSessions = Array.from(sessionMap.values());
+      updated = true;
+    } else if (localSessions.length > 0) {
+      // Remote is empty, push local sessions to remote
+      await pushSessionsToSupabase(localSessions);
     }
 
-    // Push all local sessions that are missing remotely
-    if (mergedSessions.length > 0) {
-      await pushSessionsToSupabase(mergedSessions);
-    }
-
-    // Merge records: union by id
-    if (remoteRecords) {
+    // Merge records: union by id, latest wins
+    if (remoteRecords && remoteRecords.length > 0) {
       const recordMap = new Map<string, AttendanceRecord>();
+      // Local first
       localRecords.forEach((r) => recordMap.set(r.id, r));
+      // Remote overwrites or adds
       remoteRecords.forEach((r) => {
         if (!recordMap.has(r.id)) {
           recordMap.set(r.id, r);
           updated = true;
+        } else {
+          // Compare timestamps
+          const existing = recordMap.get(r.id)!;
+          if (new Date(r.timestamp).getTime() >= new Date(existing.timestamp).getTime()) {
+            recordMap.set(r.id, r);
+          }
         }
       });
       mergedRecords = Array.from(recordMap.values()).sort(
@@ -397,6 +399,14 @@ export async function syncAllWithSupabase(
       for (const rec of unsynced) {
         await pushRecordToSupabase(rec);
       }
+    }
+
+    // Persist merged data to localStorage
+    try {
+      localStorage.setItem('mind_attendance_sessions_v1', JSON.stringify(mergedSessions));
+      localStorage.setItem('mind_attendance_records_v1', JSON.stringify(mergedRecords));
+    } catch {
+      // ignore
     }
 
     return {
@@ -420,9 +430,28 @@ export async function fetchAllFromSupabase(): Promise<{
     fetchRemoteAttendanceRecords(),
   ]);
 
+  const sessions = remoteSessions || [];
+  const records = remoteRecords || [];
+
+  if (sessions.length > 0) {
+    try {
+      localStorage.setItem('mind_attendance_sessions_v1', JSON.stringify(sessions));
+    } catch {
+      // ignore
+    }
+  }
+
+  if (records.length > 0) {
+    try {
+      localStorage.setItem('mind_attendance_records_v1', JSON.stringify(records));
+    } catch {
+      // ignore
+    }
+  }
+
   return {
-    sessions: remoteSessions || [],
-    records: remoteRecords || [],
+    sessions,
+    records,
   };
 }
 
@@ -449,11 +478,13 @@ export async function pushAllToSupabase(
 // --- Real-time Subscriptions ---
 export type RealtimeRecordCallback = (
   record: AttendanceRecord,
-  eventType: 'INSERT' | 'UPDATE' | 'DELETE'
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE',
+  allRecords?: AttendanceRecord[]
 ) => void;
 export type RealtimeSessionCallback = (
   session: SessionInfo,
-  eventType: 'INSERT' | 'UPDATE' | 'DELETE'
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE',
+  allSessions?: SessionInfo[]
 ) => void;
 
 export interface RealtimeSubscriptionOptions {
@@ -496,11 +527,30 @@ export function subscribeToSupabaseRealtime(
         { event: '*', schema: 'public', table: 'attendance_records' },
         (payload) => {
           if (onRecordChange) {
+            let currentRecords: AttendanceRecord[] = [];
+            try {
+              currentRecords = JSON.parse(
+                localStorage.getItem('mind_attendance_records_v1') || '[]'
+              );
+            } catch {
+              currentRecords = [];
+            }
+
             if (payload.eventType === 'DELETE' && payload.old) {
-              onRecordChange(supabaseRowToRecord(payload.old), 'DELETE');
+              const oldRec = supabaseRowToRecord(payload.old);
+              currentRecords = currentRecords.filter((r) => r.id !== oldRec.id);
+              localStorage.setItem('mind_attendance_records_v1', JSON.stringify(currentRecords));
+              onRecordChange(oldRec, 'DELETE', currentRecords);
             } else if (payload.new) {
-              const rec = supabaseRowToRecord(payload.new);
-              onRecordChange(rec, payload.eventType as any);
+              const newRec = supabaseRowToRecord(payload.new);
+              const idx = currentRecords.findIndex((r) => r.id === newRec.id);
+              if (idx >= 0) {
+                currentRecords[idx] = newRec;
+              } else {
+                currentRecords.unshift(newRec);
+              }
+              localStorage.setItem('mind_attendance_records_v1', JSON.stringify(currentRecords));
+              onRecordChange(newRec, payload.eventType as any, currentRecords);
             }
           }
         }
@@ -510,11 +560,30 @@ export function subscribeToSupabaseRealtime(
         { event: '*', schema: 'public', table: 'sessions' },
         (payload) => {
           if (onSessionChange) {
+            let currentSessions: SessionInfo[] = [];
+            try {
+              currentSessions = JSON.parse(
+                localStorage.getItem('mind_attendance_sessions_v1') || '[]'
+              );
+            } catch {
+              currentSessions = [];
+            }
+
             if (payload.eventType === 'DELETE' && payload.old) {
-              onSessionChange(supabaseRowToSession(payload.old), 'DELETE');
+              const oldSess = supabaseRowToSession(payload.old);
+              currentSessions = currentSessions.filter((s) => s.id !== oldSess.id);
+              localStorage.setItem('mind_attendance_sessions_v1', JSON.stringify(currentSessions));
+              onSessionChange(oldSess, 'DELETE', currentSessions);
             } else if (payload.new) {
-              const sess = supabaseRowToSession(payload.new);
-              onSessionChange(sess, payload.eventType as any);
+              const newSess = supabaseRowToSession(payload.new);
+              const idx = currentSessions.findIndex((s) => s.id === newSess.id);
+              if (idx >= 0) {
+                currentSessions[idx] = newSess;
+              } else {
+                currentSessions.push(newSess);
+              }
+              localStorage.setItem('mind_attendance_sessions_v1', JSON.stringify(currentSessions));
+              onSessionChange(newSess, payload.eventType as any, currentSessions);
             }
           }
         }
