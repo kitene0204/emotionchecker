@@ -677,8 +677,8 @@ export function subscribeToSupabaseRealtime(
 
 // --- Ready-to-copy SQL for Supabase SQL Editor ---
 export const SUPABASE_SETUP_SQL = `-- ============================================================
--- [마음 출석부] Supabase 클라우드 실시간 동기화 (기존 테이블 자동 수정 포함)
--- Supabase 대시보드 > [SQL Editor]에 붙여넣고 [RUN]을 클릭해주세요!
+-- [마음 출석부] Supabase 클라우드 실시간 동기화 (로그인 없이 전 기기 읽기/쓰기 완전 허용)
+-- Supabase 대시보드 > [SQL Editor]에 전체 복사하여 붙여넣고 [RUN]을 클릭해주세요!
 -- ============================================================
 
 -- 1. 출석 및 감정 기록 테이블 생성 및 컬럼 보정
@@ -717,7 +717,8 @@ CREATE TABLE IF NOT EXISTS public.sessions (
   date TEXT NOT NULL,
   participants JSONB DEFAULT '[]'::jsonb,
   description TEXT,
-  created_at TIMESTAMPTZ DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS name TEXT;
@@ -725,11 +726,20 @@ ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS date TEXT;
 ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS participants JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS description TEXT;
 ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
--- 3. Row Level Security (RLS) 활성화 및 모든 사용자 읽기/쓰기 허용 정책
-ALTER TABLE public.attendance_records ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.sessions ENABLE ROW LEVEL SECURITY;
+-- 3. 익명(anon) 및 모든 역할에 읽기/쓰기 권한 부여 (로그인 필요 없음)
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role, postgres;
+GRANT ALL ON TABLE public.attendance_records TO anon, authenticated, service_role, postgres;
+GRANT ALL ON TABLE public.sessions TO anon, authenticated, service_role, postgres;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role, postgres;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role, postgres;
 
+-- 4. Row Level Security (RLS) 비활성화 (로그인 없이 학생 누구나 즉시 체크인 가능)
+ALTER TABLE public.attendance_records DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sessions DISABLE ROW LEVEL SECURITY;
+
+-- 혹시 추후 RLS가 다시 켜지더라도 100% 접근 가능하도록 관대한 정책 추가
 DROP POLICY IF EXISTS "Allow public all attendance_records" ON public.attendance_records;
 DROP POLICY IF EXISTS "Allow anon all operations on attendance_records" ON public.attendance_records;
 CREATE POLICY "Allow public all attendance_records" ON public.attendance_records
@@ -744,7 +754,7 @@ CREATE POLICY "Allow public all sessions" ON public.sessions
   USING (true)
   WITH CHECK (true);
 
--- 4. 실시간(Realtime) 통신 활성화 (학생 제출 즉시 교사 화면에 자동 반영)
+-- 5. 실시간(Realtime) 통신 활성화 (학생 제출 즉시 교사 화면에 자동 반영)
 DO $$
 BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE public.attendance_records;

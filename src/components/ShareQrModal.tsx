@@ -13,8 +13,20 @@ import {
   Users,
   Presentation,
   Zap,
+  ShieldCheck,
+  Unlock,
 } from 'lucide-react';
 import { SessionInfo, SupabaseConfig } from '../types';
+
+export function getPublicShareOrigin(): string {
+  if (typeof window === 'undefined') return '';
+  let origin = window.location.origin;
+  // If in Google AI Studio development sandbox, change ais-dev- to public ais-pre- so no Google account login is requested
+  if (origin.includes('ais-dev-')) {
+    origin = origin.replace('ais-dev-', 'ais-pre-');
+  }
+  return origin + window.location.pathname;
+}
 
 interface ShareQrModalProps {
   isOpen: boolean;
@@ -38,11 +50,10 @@ export const ShareQrModal: React.FC<ShareQrModalProps> = ({
 
   const hasCloudConfig = Boolean(supabaseConfig?.url && supabaseConfig?.anonKey);
 
-  // Compute shareable URL
-  const currentOrigin =
-    typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
+  // Compute shareable public URL (converting dev URL to public URL so no Google login is required)
+  const publicOrigin = getPublicShareOrigin();
 
-  let shareUrl = currentOrigin;
+  let shareUrl = publicOrigin;
   const params = new URLSearchParams();
   if (activeSession) {
     params.set('session', activeSession.id);
@@ -54,7 +65,7 @@ export const ShareQrModal: React.FC<ShareQrModalProps> = ({
 
   const paramString = params.toString();
   if (paramString) {
-    shareUrl = `${currentOrigin}?${paramString}`;
+    shareUrl = `${publicOrigin}?${paramString}`;
   }
 
   // Handle ESC key

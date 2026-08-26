@@ -367,6 +367,37 @@ export default function App() {
       });
     }
 
+    // 4. Background Polling Fallback (Every 4 seconds) for 100% Reliable Sync Across LTE/School WiFi
+    const pollingInterval = setInterval(async () => {
+      if (!isMounted) return;
+      try {
+        if (supabaseConfig.url && supabaseConfig.anonKey) {
+          const remote = await fetchAllFromSupabase();
+          if (!isMounted) return;
+          if (remote.records && remote.records.length > 0) {
+            setRecords((prev) => {
+              if (JSON.stringify(prev) !== JSON.stringify(remote.records)) {
+                localStorage.setItem('mind_attendance_records_v1', JSON.stringify(remote.records));
+                return remote.records;
+              }
+              return prev;
+            });
+          }
+          if (remote.sessions && remote.sessions.length > 0) {
+            setSessions((prev) => {
+              if (JSON.stringify(prev) !== JSON.stringify(remote.sessions)) {
+                localStorage.setItem('mind_attendance_sessions_v1', JSON.stringify(remote.sessions));
+                return remote.sessions;
+              }
+              return prev;
+            });
+          }
+        }
+      } catch {
+        // quiet polling error
+      }
+    }, 4000);
+
     return () => {
       isMounted = false;
       if (eventSource) {
@@ -375,6 +406,7 @@ export default function App() {
       if (unsubscribeSupabase) {
         unsubscribeSupabase();
       }
+      clearInterval(pollingInterval);
     };
   }, [supabaseConfig.url, supabaseConfig.anonKey, supabaseConfig.realtimeEnabled, initialUrlParams.session]);
 
