@@ -1,6 +1,12 @@
 import { createClient, SupabaseClient, RealtimeChannel } from '@supabase/supabase-js';
 import { AttendanceRecord, SessionInfo, SupabaseConfig } from '../types';
 
+// ============================================================================
+// [필수 설정] 통합 'portal' 프로젝트의 URL과 anon key가 적용되었습니다.
+// ============================================================================
+const PORTAL_URL = 'https://lqajhsqbovnglgabaikj.supabase.co';
+const PORTAL_ANON_KEY = 'sb_publishable_DcAlnHgLYSd92ICS66z3RA_DvrzyPhX';
+
 const STORAGE_KEYS = {
   SUPABASE_CONFIG: 'mind_attendance_supabase_config_v1',
 };
@@ -12,48 +18,23 @@ let activeChannel: RealtimeChannel | null = null;
 
 // --- Config Management ---
 export function getSupabaseConfig(): SupabaseConfig {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.SUPABASE_CONFIG);
-    if (!raw) {
-      const initial: SupabaseConfig = {
-        url: '',
-        anonKey: '',
-        autoSync: true,
-        realtimeEnabled: true,
-      };
-      localStorage.setItem(STORAGE_KEYS.SUPABASE_CONFIG, JSON.stringify(initial));
-      return initial;
-    }
-    return JSON.parse(raw);
-  } catch {
-    return {
-      url: '',
-      anonKey: '',
-      autoSync: true,
-      realtimeEnabled: true,
-    };
-  }
+  // 복잡한 로컬스토리지 로직을 무시하고 항상 위에 하드코딩된 portal 주소로만 연결되도록 강제합니다.
+  return {
+    url: PORTAL_URL,
+    anonKey: PORTAL_ANON_KEY,
+    autoSync: true,
+    realtimeEnabled: true,
+  };
 }
 
 export function saveSupabaseConfig(config: SupabaseConfig): void {
-  localStorage.setItem(STORAGE_KEYS.SUPABASE_CONFIG, JSON.stringify(config));
-  // Invalidate cached client if keys changed
+  // Config는 하드코딩 되어있으므로 내부 캐시 초기화 용도로만 유지합니다.
   if (config.url !== currentClientUrl || config.anonKey !== currentClientKey) {
     if (activeChannel) {
       activeChannel.unsubscribe();
       activeChannel = null;
     }
     cachedClient = null;
-  }
-  // Push config to server so other devices get it automatically
-  try {
-    fetch('/api/config/supabase', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(config),
-    }).catch(() => {});
-  } catch {
-    // ignore
   }
 }
 
@@ -111,7 +92,6 @@ export function recordToSupabaseRow(record: AttendanceRecord) {
     timestamp: record.timestamp || new Date().toISOString(),
     date_string: record.dateString || new Date().toISOString().split('T')[0],
     time_string: record.timeString || new Date().toTimeString().split(' ')[0],
-    // Legacy / Alternative schema compatibility
     emotion_name: record.emotionWord || '',
     category: record.categoryKey || '',
     note: record.comment || '',
@@ -203,14 +183,13 @@ export async function testSupabaseConnection(
       auth: { persistSession: false },
     });
 
-    // Test 1: Check if attendance_records table is accessible
-    const recCheck = await tempClient.from('attendance_records').select('id').limit(1);
+    const recCheck = await tempClient.from('emotion_attendance_records').select('id').limit(1);
 
     if (recCheck.error) {
       if (recCheck.error.code === '42P01' || recCheck.error.message.includes('relation') || recCheck.error.message.includes('does not exist')) {
         return {
           success: false,
-          message: 'Supabase 연결에는 성공했으나 [attendance_records] 테이블이 아직 생성되지 않았습니다. 아래의 SQL 쿼리를 복사하여 Supabase SQL Editor에서 실행해주세요.',
+          message: 'Supabase 연결에는 성공했으나 [emotion_attendance_records] 테이블이 아직 생성되지 않았습니다.',
         };
       }
       return {
@@ -220,13 +199,12 @@ export async function testSupabaseConnection(
       };
     }
 
-    // Test 2: Check sessions table
-    const sessionCheck = await tempClient.from('sessions').select('id').limit(1);
+    const sessionCheck = await tempClient.from('emotion_sessions').select('id').limit(1);
     if (sessionCheck.error) {
       if (sessionCheck.error.code === '42P01' || sessionCheck.error.message.includes('does not exist')) {
         return {
           success: false,
-          message: '[sessions] 테이블이 생성되지 않았습니다. 아래 제공된 SQL을 Supabase에서 실행해주세요.',
+          message: '[emotion_sessions] 테이블이 생성되지 않았습니다.',
         };
       }
     }
@@ -250,7 +228,7 @@ export async function fetchRemoteAttendanceRecords(): Promise<AttendanceRecord[]
 
   try {
     const { data, error } = await client
-      .from('attendance_records')
+      .from('emotion_attendance_records')
       .select('*')
       .order('timestamp', { ascending: false });
 
@@ -272,7 +250,7 @@ export async function fetchRemoteSessions(): Promise<SessionInfo[] | null> {
 
   try {
     const { data, error } = await client
-      .from('sessions')
+      .from('emotion_sessions')
       .select('*')
       .order('created_at', { ascending: false });
 
@@ -297,11 +275,10 @@ export async function pushRecordToSupabase(
 
   try {
     const row = recordToSupabaseRow(record);
-    const { error } = await client.from('attendance_records').upsert(row, { onConflict: 'id' });
+    const { error } = await client.from('emotion_attendance_records').upsert(row, { onConflict: 'id' });
 
     if (error) {
       console.warn('Supabase upsert record warning, attempting adaptive fallback:', error.message);
-      // Fallback 1: minimal row without optional columns
       const fallbackRow: any = {
         id: record.id,
         session_id: record.sessionId,
@@ -312,12 +289,11 @@ export async function pushRecordToSupabase(
         comment: record.comment || '',
         timestamp: record.timestamp,
       };
-      const retry1 = await client.from('attendance_records').upsert(fallbackRow, { onConflict: 'id' });
+      const retry1 = await client.from('emotion_attendance_records').upsert(fallbackRow, { onConflict: 'id' });
       if (!retry1.error) {
         return { success: true, message: 'Supabase 실시간 클라우드에 안전하게 동기화되었습니다.' };
       }
 
-      // Fallback 2: legacy schema columns
       const legacyRow: any = {
         id: record.id,
         session_id: record.sessionId,
@@ -328,7 +304,7 @@ export async function pushRecordToSupabase(
         note: record.comment || '',
         timestamp: record.timestamp,
       };
-      const retry2 = await client.from('attendance_records').upsert(legacyRow, { onConflict: 'id' });
+      const retry2 = await client.from('emotion_attendance_records').upsert(legacyRow, { onConflict: 'id' });
       if (retry2.error) {
         console.error('Supabase fallback upsert error:', retry2.error);
         return { success: false, message: `Supabase 저장 오류: ${retry2.error.message}` };
@@ -350,7 +326,7 @@ export async function pushSessionsToSupabase(
 
   try {
     const rows = sessions.map(sessionToSupabaseRow);
-    const { error } = await client.from('sessions').upsert(rows, { onConflict: 'id' });
+    const { error } = await client.from('emotion_sessions').upsert(rows, { onConflict: 'id' });
 
     if (error) {
       console.warn('Initial session upsert warning, attempting adaptive fallback:', error.message);
@@ -360,7 +336,7 @@ export async function pushSessionsToSupabase(
         date: s.date,
         participants: s.participants,
       }));
-      const retry = await client.from('sessions').upsert(fallbackRows, { onConflict: 'id' });
+      const retry = await client.from('emotion_sessions').upsert(fallbackRows, { onConflict: 'id' });
       if (retry.error) {
         console.error('Supabase upsert sessions error:', retry.error);
         return { success: false, message: `Supabase 세션 동기화 실패: ${retry.error.message}` };
@@ -378,7 +354,7 @@ export async function deleteRecordFromSupabase(id: string): Promise<boolean> {
   if (!client) return false;
 
   try {
-    const { error } = await client.from('attendance_records').delete().eq('id', id);
+    const { error } = await client.from('emotion_attendance_records').delete().eq('id', id);
     return !error;
   } catch {
     return false;
@@ -390,7 +366,7 @@ export async function deleteSessionFromSupabase(id: string): Promise<boolean> {
   if (!client) return false;
 
   try {
-    const { error } = await client.from('sessions').delete().eq('id', id);
+    const { error } = await client.from('emotion_sessions').delete().eq('id', id);
     return !error;
   } catch {
     return false;
@@ -412,7 +388,6 @@ export async function syncAllWithSupabase(
   }
 
   try {
-    // 1. Fetch remote data
     const remoteSessions = await fetchRemoteSessions();
     const remoteRecords = await fetchRemoteAttendanceRecords();
 
@@ -420,12 +395,9 @@ export async function syncAllWithSupabase(
     let mergedRecords = [...localRecords];
     let updated = false;
 
-    // Merge sessions: If remote has sessions, remote is cloud source of truth!
     if (remoteSessions && remoteSessions.length > 0) {
       const sessionMap = new Map<string, SessionInfo>();
-      // Remote sessions take priority
       remoteSessions.forEach((s) => sessionMap.set(s.id, s));
-      // Add local sessions that aren't on remote yet
       localSessions.forEach((s) => {
         if (!sessionMap.has(s.id)) {
           sessionMap.set(s.id, s);
@@ -435,22 +407,17 @@ export async function syncAllWithSupabase(
       mergedSessions = Array.from(sessionMap.values());
       updated = true;
     } else if (localSessions.length > 0) {
-      // Remote is empty, push local sessions to remote
       await pushSessionsToSupabase(localSessions);
     }
 
-    // Merge records: union by id, latest wins
     if (remoteRecords && remoteRecords.length > 0) {
       const recordMap = new Map<string, AttendanceRecord>();
-      // Local first
       localRecords.forEach((r) => recordMap.set(r.id, r));
-      // Remote overwrites or adds
       remoteRecords.forEach((r) => {
         if (!recordMap.has(r.id)) {
           recordMap.set(r.id, r);
           updated = true;
         } else {
-          // Compare timestamps
           const existing = recordMap.get(r.id)!;
           if (new Date(r.timestamp).getTime() >= new Date(existing.timestamp).getTime()) {
             recordMap.set(r.id, r);
@@ -462,7 +429,6 @@ export async function syncAllWithSupabase(
       );
     }
 
-    // Push local-only records to remote
     if (remoteRecords) {
       const remoteIds = new Set(remoteRecords.map((r) => r.id));
       const unsynced = localRecords.filter((r) => !remoteIds.has(r.id));
@@ -471,7 +437,6 @@ export async function syncAllWithSupabase(
       }
     }
 
-    // Persist merged data to localStorage
     try {
       localStorage.setItem('mind_attendance_sessions_v1', JSON.stringify(mergedSessions));
       localStorage.setItem('mind_attendance_records_v1', JSON.stringify(mergedRecords));
@@ -594,7 +559,7 @@ export function subscribeToSupabaseRealtime(
       .channel('mind-attendance-realtime')
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'attendance_records' },
+        { event: '*', schema: 'public', table: 'emotion_attendance_records' },
         (payload) => {
           if (onRecordChange) {
             let currentRecords: AttendanceRecord[] = [];
@@ -627,7 +592,7 @@ export function subscribeToSupabaseRealtime(
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'sessions' },
+        { event: '*', schema: 'public', table: 'emotion_sessions' },
         (payload) => {
           if (onSessionChange) {
             let currentSessions: SessionInfo[] = [];
@@ -674,96 +639,3 @@ export function subscribeToSupabaseRealtime(
     return () => {};
   }
 }
-
-// --- Ready-to-copy SQL for Supabase SQL Editor ---
-export const SUPABASE_SETUP_SQL = `-- ============================================================
--- [마음 출석부] Supabase 클라우드 실시간 동기화 (로그인 없이 전 기기 읽기/쓰기 완전 허용)
--- Supabase 대시보드 > [SQL Editor]에 전체 복사하여 붙여넣고 [RUN]을 클릭해주세요!
--- ============================================================
-
--- 1. 출석 및 감정 기록 테이블 생성 및 컬럼 보정
-CREATE TABLE IF NOT EXISTS public.attendance_records (
-  id TEXT PRIMARY KEY,
-  session_id TEXT NOT NULL,
-  session_name TEXT,
-  participant_name TEXT NOT NULL,
-  phase TEXT NOT NULL,
-  category_key TEXT,
-  category_name TEXT,
-  emotion_word TEXT,
-  comment TEXT,
-  timestamp TIMESTAMPTZ DEFAULT NOW(),
-  date_string TEXT,
-  time_string TEXT
-);
-
--- 기존에 생성된 테이블이 있더라도 모든 필수 컬럼 자동 추가
-ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS session_name TEXT;
-ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS category_key TEXT;
-ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS category_name TEXT;
-ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS emotion_word TEXT;
-ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS comment TEXT;
-ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS date_string TEXT;
-ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS time_string TEXT;
-ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS emotion_name TEXT;
-ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS emotion_id TEXT;
-ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS category TEXT;
-ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS note TEXT;
-
--- 2. 연수/수업 세션 및 참여자 명단 테이블 생성 및 컬럼 보정
-CREATE TABLE IF NOT EXISTS public.sessions (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  date TEXT NOT NULL,
-  participants JSONB DEFAULT '[]'::jsonb,
-  description TEXT,
-  created_at TIMESTAMPTZ DEFAULT NOW(),
-  updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS name TEXT;
-ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS date TEXT;
-ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS participants JSONB DEFAULT '[]'::jsonb;
-ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS description TEXT;
-ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
-ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
-
--- 3. 익명(anon) 및 모든 역할에 읽기/쓰기 권한 부여 (로그인 필요 없음)
-GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role, postgres;
-GRANT ALL ON TABLE public.attendance_records TO anon, authenticated, service_role, postgres;
-GRANT ALL ON TABLE public.sessions TO anon, authenticated, service_role, postgres;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role, postgres;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role, postgres;
-
--- 4. Row Level Security (RLS) 비활성화 (로그인 없이 학생 누구나 즉시 체크인 가능)
-ALTER TABLE public.attendance_records DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.sessions DISABLE ROW LEVEL SECURITY;
-
--- 혹시 추후 RLS가 다시 켜지더라도 100% 접근 가능하도록 관대한 정책 추가
-DROP POLICY IF EXISTS "Allow public all attendance_records" ON public.attendance_records;
-DROP POLICY IF EXISTS "Allow anon all operations on attendance_records" ON public.attendance_records;
-CREATE POLICY "Allow public all attendance_records" ON public.attendance_records
-  FOR ALL TO anon, authenticated
-  USING (true)
-  WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Allow public all sessions" ON public.sessions;
-DROP POLICY IF EXISTS "Allow anon all operations on sessions" ON public.sessions;
-CREATE POLICY "Allow public all sessions" ON public.sessions
-  FOR ALL TO anon, authenticated
-  USING (true)
-  WITH CHECK (true);
-
--- 5. 실시간(Realtime) 통신 활성화 (학생 제출 즉시 교사 화면에 자동 반영)
-DO $$
-BEGIN
-  ALTER PUBLICATION supabase_realtime ADD TABLE public.attendance_records;
-EXCEPTION WHEN OTHERS THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  ALTER PUBLICATION supabase_realtime ADD TABLE public.sessions;
-EXCEPTION WHEN OTHERS THEN NULL;
-END $$;
-`;
